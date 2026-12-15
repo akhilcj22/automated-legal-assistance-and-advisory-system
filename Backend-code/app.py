@@ -855,12 +855,19 @@ def send_email(email,sub,date):
 @require_roles('authority')
 def update_authority_complaint_status():
     data = request.get_json(silent=True) or {}
-    new_status = data.get('status')
+    requested_status = str(data.get('status', '')).strip().lower()
+    status_map = {
+        "forwarded": "Forwarded",
+        "resolved": "Resolved",
+        "rejected": "Rejected",
+        "in progress": "In Progress",
+    }
+    new_status = status_map.get(requested_status)
     complaint_id = data.get('complaint_id')
     authority = db.session.get(Authority, int(g.current_principal["sub"]))
     if authority is None:
         return jsonify({"error": "Authority account no longer exists"}), 401
-    if new_status not in {"Resolved", "Rejected", "In Progress"} or not complaint_id:
+    if new_status is None or not complaint_id:
         return jsonify({'error': 'A valid status and complaint_id are required'}), 400
     processed_email = ProcessedEmail.query.filter_by(
         id=str(complaint_id), authority_name=authority.name
