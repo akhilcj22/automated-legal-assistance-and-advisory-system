@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../home_page.dart';
 import '../services/api_client.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'user_navbar.dart';
 
 class SettingsUser extends StatelessWidget {
@@ -43,6 +44,8 @@ class SettingsUser extends StatelessWidget {
                 title: const Text('Log Out'),
                 onTap: () async {
                   await ApiClient.clearToken();
+                  final prefs = await SharedPreferences.getInstance();
+                  await prefs.remove('username');
                   // Navigate to HomePage
                   Navigator.pushAndRemoveUntil(
                     context,
