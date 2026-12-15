@@ -23,6 +23,7 @@ class PasswordResetHelperTests(unittest.TestCase):
         self.assertNotEqual(stored_hash, code)
         self.assertTrue(verify_reset_code(code, stored_hash, "test-secret"))
         self.assertFalse(verify_reset_code("042817", stored_hash, "test-secret"))
+        self.assertFalse(verify_reset_code(code, stored_hash, "different-secret"))
 
     def test_invalid_values_do_not_verify(self):
         self.assertFalse(verify_reset_code(None, "a" * 64, "test-secret"))
