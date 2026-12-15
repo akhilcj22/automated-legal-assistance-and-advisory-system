@@ -7,10 +7,13 @@ numpy
 pandas
 scikit-learn
 sentence-transformers
+transformers
+torch
 langchain
 langchain-community
 langchain-core
 langchain-huggingface
+langchain-text-splitters
 groq
 python-dotenv
 openpyxl
