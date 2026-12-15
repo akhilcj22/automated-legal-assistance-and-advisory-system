@@ -1241,7 +1241,9 @@ def process_notification_outbox():
 @app.route('/update_authority_complaint_status', methods=['PUT'])
 @require_roles('authority')
 def update_authority_complaint_status():
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        data = {}
     requested_status = str(data.get('status', '')).strip().lower()
     status_map = {
         "forwarded": "forwarded",
@@ -1275,7 +1277,12 @@ def update_authority_complaint_status():
 
     # Keep non-terminal status changes in the active queue.
     if new_status not in {"resolved", "rejected"}:
-        db.session.commit()
+        try:
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            app.logger.exception("Failed to commit complaint status change")
+            return jsonify({"error": "Unable to update complaint status"}), 500
         return jsonify({'message': 'Complaint status updated.'}), 200
 
     # Move terminal states and create the notification event in one transaction.
