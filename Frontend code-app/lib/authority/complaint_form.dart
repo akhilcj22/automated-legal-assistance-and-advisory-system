@@ -18,13 +18,6 @@ class _AuthorityComplaintsPageState extends State<AuthorityComplaintsPage> {
   }
 
   Future<void> fetchAuthorityComplaints() async {
-  SharedPreferences prefs = await SharedPreferences.getInstance();
-  String? authorityName = prefs.getString('authority_name');
-
-  if (authorityName == null) {
-    return;
-  }
-
   final response = await ApiClient.get('/view_authority_complaints');
 
   print('Response Body: ${response.body}'); // Debugging line
@@ -91,7 +84,10 @@ class _AuthorityComplaintsPageState extends State<AuthorityComplaintsPage> {
 
   Widget _statusDropdown(String currentStatus, String complaintId) {
     // Ensure 'currentStatus' is always in lowercase or consistent case.
-    String dropdownValue = currentStatus.toLowerCase();
+    final normalizedStatus = currentStatus.toLowerCase();
+    final dropdownValue = <String>['forwarded', 'resolved'].contains(normalizedStatus)
+        ? normalizedStatus
+        : null;
 
     return DropdownButton<String>(
       value: dropdownValue,
