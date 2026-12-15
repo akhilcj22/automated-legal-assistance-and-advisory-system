@@ -29,7 +29,7 @@ The legacy `/static/images/<filename>` route is removed, and Flask no longer exp
 
 ## Existing evidence migration
 
-At startup, existing `/static/images/<filename>` references are migrated to private storage when the file exists, is within the configured size limit, and has an allowed image signature. Missing or invalid legacy files are hidden by clearing their database reference. Existing reports without a reliable authority owner remain inaccessible due to Phase 1.2 ownership scoping.
+At startup, existing `/static/images/<filename>` references are migrated to private storage when the file exists, is within the configured size limit, and has an allowed image signature. Missing or invalid legacy files are hidden by clearing their database reference. After migration, leftover files in the old static image directories are removed so an external static-file server cannot continue exposing orphaned uploads. Existing reports without a reliable authority owner remain inaccessible due to Phase 1.2 ownership scoping.
 
 ## Verification
 
