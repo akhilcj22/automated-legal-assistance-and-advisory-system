@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import 'user_navbar.dart';
 import '../services/api_client.dart';
@@ -14,21 +13,6 @@ class RegisterComplaint extends StatefulWidget {
 class _RegisterComplaintState extends State<RegisterComplaint> {
   final TextEditingController subjectController = TextEditingController();
   final TextEditingController descriptionController = TextEditingController();
-  String? loggedInUsername;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadUsername();
-  }
-
-  Future<void> _loadUsername() async {
-    SharedPreferences prefs = await SharedPreferences.getInstance();
-    setState(() {
-      loggedInUsername = prefs.getString('username');
-    });
-  }
-
   Future<void> _submitComplaint() async {
     if (
         subjectController.text.isEmpty ||
