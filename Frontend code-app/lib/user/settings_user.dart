@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../home_page.dart';
+import '../services/api_client.dart';
 import 'user_navbar.dart';
 
 class SettingsUser extends StatelessWidget {
@@ -40,7 +41,8 @@ class SettingsUser extends StatelessWidget {
               ListTile(
                 leading: const Icon(Icons.logout),
                 title: const Text('Log Out'),
-                onTap: () {
+                onTap: () async {
+                  await ApiClient.clearToken();
                   // Navigate to HomePage
                   Navigator.pushAndRemoveUntil(
                     context,
