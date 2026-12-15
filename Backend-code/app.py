@@ -37,7 +37,9 @@ from evidence_storage import detect_image_type, store_evidence_image
 from notification_outbox import NOTIFICATION_SUBJECT, resolution_notification_body, retry_delay, retry_state, resolution_event_id, valid_recipient
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
+TESTING = os.getenv("ALAAS_TESTING", "false").lower() == "true"
 app = Flask(__name__, static_folder=None)
+app.config["TESTING"] = TESTING
 private_evidence_dir = os.getenv("PRIVATE_EVIDENCE_DIR")
 if not private_evidence_dir:
     private_evidence_dir = str(Path(app.instance_path) / "private_evidence")
@@ -60,7 +62,7 @@ app.config["MAX_CONTENT_LENGTH"] = int(os.getenv("MAX_UPLOAD_BYTES", str(5 * 102
 allowed_origins = [origin.strip() for origin in os.getenv("CORS_ORIGINS", "").split(",") if origin.strip()]
 CORS(app, origins=allowed_origins, supports_credentials=True)
 bcrypt = Bcrypt(app)
-app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///app.db'
+app.config['SQLALCHEMY_DATABASE_URI'] = os.getenv("DATABASE_URL") or "sqlite:///app.db"
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 db = SQLAlchemy(app)
 
@@ -258,21 +260,27 @@ def _authority_assignment_filter(model, authority):
         model, authority.id, authority.name, allow_legacy_name=allow_legacy
     )
 
-gmail = Gmail()
-
+# Keep test imports lightweight: API route tests must not download models or
+# require Gmail OAuth credentials at module import time.
+gmail = None if TESTING else Gmail()
 file_path = str(Path(__file__).resolve().parent / "BNS_off.xlsx")
-df = pd.read_excel(file_path, sheet_name="Sheet1")
-df = df[df['chapter'] != 1]
-df["combined_text"] = df["title"] + " " + df["description"] + " " + df["keywords"]
-df['section'] = df['section'].astype(str).str.strip().str.lower()
-df['section'] = df['section'].apply(lambda x: unicodedata.normalize('NFKC', x))
-# ✅ Initialize NLP Models
-tfidf_vectorizer = TfidfVectorizer(stop_words="english")
-tfidf_matrix = tfidf_vectorizer.fit_transform(df["combined_text"])
-sbert_model = SentenceTransformer("all-MiniLM-L6-v2")
-# ✅ Groq AI for Summarization
+if TESTING:
+    df = pd.DataFrame(columns=["chapter", "title", "description", "keywords", "section", "combined_text"])
+    tfidf_vectorizer = None
+    tfidf_matrix = None
+    sbert_model = None
+else:
+    df = pd.read_excel(file_path, sheet_name="Sheet1")
+    df = df[df['chapter'] != 1]
+    df["combined_text"] = df["title"] + " " + df["description"] + " " + df["keywords"]
+    df['section'] = df['section'].astype(str).str.strip().str.lower()
+    df['section'] = df['section'].apply(lambda x: unicodedata.normalize('NFKC', x))
+    tfidf_vectorizer = TfidfVectorizer(stop_words="english")
+    tfidf_matrix = tfidf_vectorizer.fit_transform(df["combined_text"])
+    sbert_model = SentenceTransformer("all-MiniLM-L6-v2")
+
 API_KEY = os.getenv("GROQ_API_KEY")
-client = Groq(api_key=API_KEY) if API_KEY else None
+client = Groq(api_key=API_KEY) if API_KEY and not TESTING else None
 # ✅ Process Emails Storage
 processed_emails = []
 # -----------------------------
@@ -413,7 +421,10 @@ class LegalAssistant:
         return sections[:4]
 
 
-assistant = LegalAssistant(str(Path(__file__).resolve().parent / "BNS_off.xlsx"), api_key=API_KEY) if API_KEY else None
+assistant = (
+    LegalAssistant(str(Path(__file__).resolve().parent / "BNS_off.xlsx"), api_key=API_KEY)
+    if API_KEY and not TESTING else None
+)
 
 # Step 3: Process Emails
 def process_unread_emails(min_content_length=50):
