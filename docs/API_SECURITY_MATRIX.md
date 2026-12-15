@@ -6,9 +6,9 @@ Source reviewed: Backend-code/app.py on the Phase 1 branch. This is a source-lev
 |---|---|---|---|---|
 | /emails | GET | Admin | No authorization guard | Admin role |
 | /update_status/<email_id> | POST | Admin | No authorization guard | Admin role; validate status and specific record |
-| /reload | GET | Admin | No authorization guard; triggers Gmail/AI processing | Admin role; POST semantics and CSRF/rate controls |
+| /reload | GET | Admin | Protected by admin bearer role; triggers Gmail/AI processing | Keep admin-only; prefer POST semantics and add audit logging |
 | /get_summary | GET | Public/client | No authentication | Public legal data only; validate section input |
-| /debug | GET | Admin/developer | No authorization guard; exposes runtime data | Remove or restrict to local development |
+| /debug | GET | Admin/developer | Protected by admin bearer role; exposes runtime data | Remove from production or restrict to local development |
 | /api/admin/login | POST | Admin | Configured email + password hash; establishes Flask session | Add rate limiting and test session persistence in Flutter |
 | /add_authority | POST | Admin | No authorization guard | Admin role; input validation and audit log |
 | /get_authorities | GET | Admin/authority | No authorization guard | Role-based access; minimize exposed fields |
@@ -49,3 +49,5 @@ Source reviewed: Backend-code/app.py on the Phase 1 branch. This is a source-lev
 - Citizen and authority complaint ownership is enforced by stable database IDs.
 - Password recovery uses short-lived, single-use email codes; see `docs/PHASE_1_3_PASSWORD_RECOVERY.md`.
 - Evidence uploads are stored outside Flask's public static directory and served through an authority-scoped endpoint; see `docs/PHASE_1_4_PRIVATE_EVIDENCE.md`.
+
+| /admin/notifications/process | POST | Admin | Processes pending notification outbox events; can retry failed events | Admin bearer role; rate-limit and audit operational retries |
