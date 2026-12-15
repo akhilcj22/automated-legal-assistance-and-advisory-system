@@ -211,12 +211,15 @@ with app.app_context():
             pass
         report.image_url = private_name
 
-    # Remove leftover, invalid, and orphaned files from the old public image paths.
+    # Remove only files matching the timestamp-based PNG naming convention
+    # used by the previous evidence uploader. Preserve unrelated static assets.
     for legacy_directory in {directory.absolute() for directory in LEGACY_IMAGE_DIRS}:
-        if legacy_directory.is_symlink():
-            legacy_directory.unlink(missing_ok=True)
-        elif legacy_directory.exists():
-            shutil.rmtree(legacy_directory)
+        if legacy_directory.is_symlink() or not legacy_directory.is_dir():
+            continue
+        for legacy_file in legacy_directory.iterdir():
+            if (legacy_file.is_file() and not legacy_file.is_symlink()
+                    and re.fullmatch(r"\d+(?:\.\d+)?\.png", legacy_file.name)):
+                legacy_file.unlink(missing_ok=True)
     db.session.commit()
 
 
