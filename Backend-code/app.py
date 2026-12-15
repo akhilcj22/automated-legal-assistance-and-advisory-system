@@ -34,7 +34,11 @@ from auth import issue_access_token, require_roles
 from password_reset import generate_reset_code, hash_reset_code, verify_reset_code, is_valid_new_password
 from resource_access import authority_assignment_filter, citizen_complaint_filter, authority_report_filter
 from evidence_storage import detect_image_type, store_evidence_image
-from notification_outbox import notification_event_key, notification_failure_status
+from notification_outbox import (
+    ensure_notification_event,
+    notification_event_key,
+    notification_failure_status,
+)
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
 app = Flask(__name__, static_folder=None)
@@ -1282,22 +1286,22 @@ def update_authority_complaint_status():
 
     if new_status == "resolved":
         event_key = notification_event_key(processed_email.id, "resolved")
-        existing_event = NotificationOutbox.query.filter_by(event_key=event_key).first()
-        if existing_event is None:
-            body = (
-                "Dear User,\n\n"
-                f"Your complaint with subject '{processed_email.subject}' "
-                f"dated '{processed_email.date}' has been marked as resolved.\n\n"
-                "Best Regards,\nLegal Assistant"
-            )
-            db.session.add(NotificationOutbox(
-                event_key=event_key,
-                complaint_id=processed_email.id,
-                recipient_email=processed_email.sender,
-                subject="Status Update Notification - ALAAS",
-                body=body,
-                status="pending",
-            ))
+        body = (
+            "Dear User,\n\n"
+            f"Your complaint with subject '{processed_email.subject}' "
+            f"dated '{processed_email.date}' has been marked as resolved.\n\n"
+            "Best Regards,\nLegal Assistant"
+        )
+        ensure_notification_event(
+            db.session,
+            NotificationOutbox,
+            event_key,
+            complaint_id=processed_email.id,
+            recipient_email=processed_email.sender,
+            subject="Status Update Notification - ALAAS",
+            body=body,
+            status="pending",
+        )
 
     db.session.delete(processed_email)
 
