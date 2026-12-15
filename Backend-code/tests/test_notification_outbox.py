@@ -32,6 +32,7 @@ class NotificationOutboxHelperTests(unittest.TestCase):
 
     def tearDown(self):
         self.session.close()
+
     def test_event_key_is_stable_and_event_specific(self):
         self.assertEqual(notification_event_key("42"), "complaint:42:resolved")
         self.assertEqual(
