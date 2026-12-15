@@ -67,3 +67,12 @@ This checklist is a release blocker. Do not start product or UI enhancements unt
 **Not production-ready.** The merged configuration hardening (secret key, environment-based credentials, CORS allowlist, upload request-size cap, and debug-off) is useful but does not close the authorization, password-reset, evidence-access, or workflow-integrity vulnerabilities above.
 
 No product enhancements should be started until the release gate is complete.
+
+
+## Implementation progress (December 2026)
+
+- Phase 1.2 resource ownership: implemented in the merged backend and documented in `docs/PHASE_1_2_RESOURCE_OWNERSHIP.md`.
+- Phase 1.3 password recovery: implemented in the merged backend and citizen app; email ownership at registration remains a release requirement. See `docs/PHASE_1_3_PASSWORD_RECOVERY.md`.
+- Phase 1.4 private evidence storage: implemented in the merged backend and authority app. See `docs/PHASE_1_4_PRIVATE_EVIDENCE.md`.
+- Phase 1.5 notification outbox: implementation is under review in the current security PR. See `docs/PHASE_1_5_NOTIFICATION_OUTBOX.md`.
+- Phase 1.6 full release verification, route-level integration tests, email verification at registration, deployment secrets/HTTPS, backups and audit controls remain outstanding.
