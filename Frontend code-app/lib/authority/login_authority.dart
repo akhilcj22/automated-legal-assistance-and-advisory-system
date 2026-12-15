@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
+import '../services/api_client.dart';
 
 class AuthorityLoginScreen extends StatefulWidget {
   const AuthorityLoginScreen({super.key});
@@ -23,10 +24,10 @@ Future<void> login() async {
     return;
   }
 
-  final response = await http.post(
-    Uri.parse('http://localhost:5000/login_authority'),
-    headers: {'Content-Type': 'application/json'},
-    body: jsonEncode({'name': name, 'password': password}),
+  final response = await ApiClient.post(
+    '/login_authority',
+    authenticated: false,
+    body: {'name': name, 'password': password},
   );
 
   final Map<String, dynamic> responseData = json.decode(response.body);
@@ -34,8 +35,14 @@ Future<void> login() async {
   if (response.statusCode == 200) {
     String? authorityName = responseData['authority_name'];
     if (authorityName != null) {
+      final token = responseData['access_token'] as String?;
+      if (token == null || token.isEmpty) {
+        _showErrorDialog('The server did not return a valid login token');
+        return;
+      }
+      await ApiClient.saveToken(token);
       SharedPreferences prefs = await SharedPreferences.getInstance();
-      await prefs.setString('authority_name', authorityName);
+      await prefs.setString('authority_name', authorityName); // Display only.
 
       print("Authority Name Saved: $authorityName");
 
