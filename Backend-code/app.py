@@ -37,9 +37,10 @@ from evidence_storage import detect_image_type, store_evidence_image
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
 app = Flask(__name__, static_folder=None)
-PRIVATE_EVIDENCE_DIR = Path(os.getenv(
-    "PRIVATE_EVIDENCE_DIR") or str(Path(app.instance_path) / "private_evidence"
-)).resolve()
+private_evidence_dir = os.getenv("PRIVATE_EVIDENCE_DIR")
+if not private_evidence_dir:
+    private_evidence_dir = str(Path(app.instance_path) / "private_evidence")
+PRIVATE_EVIDENCE_DIR = Path(private_evidence_dir).resolve()
 PRIVATE_EVIDENCE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
 MAX_EVIDENCE_BYTES = int(os.getenv("MAX_EVIDENCE_BYTES", str(3 * 1024 * 1024)))
 LEGACY_IMAGE_DIRS = (
