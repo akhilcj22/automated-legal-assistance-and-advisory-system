@@ -2,6 +2,7 @@
 import base64
 import binascii
 import uuid
+import os
 from pathlib import Path
 
 
@@ -39,9 +40,17 @@ def decode_evidence_image(encoded, max_bytes):
 def store_evidence_image(encoded, directory, max_bytes):
     image_bytes, extension, _ = decode_evidence_image(encoded, max_bytes)
     storage_dir = Path(directory)
-    storage_dir.mkdir(parents=True, exist_ok=True)
+    storage_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        os.chmod(storage_dir, 0o700)
+    except OSError:
+        pass
     filename = f"{uuid.uuid4().hex}.{extension}"
     destination = storage_dir / filename
     with destination.open("xb") as image_file:
         image_file.write(image_bytes)
+    try:
+        os.chmod(destination, 0o600)
+    except OSError:
+        pass
     return filename
