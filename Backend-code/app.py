@@ -209,6 +209,13 @@ with app.app_context():
         except OSError:
             pass
         report.image_url = private_name
+
+    # Remove leftover, invalid, and orphaned files from the old public image paths.
+    for legacy_directory in {directory.absolute() for directory in LEGACY_IMAGE_DIRS}:
+        if legacy_directory.is_symlink():
+            legacy_directory.unlink(missing_ok=True)
+        elif legacy_directory.exists():
+            shutil.rmtree(legacy_directory)
     db.session.commit()
 
 
