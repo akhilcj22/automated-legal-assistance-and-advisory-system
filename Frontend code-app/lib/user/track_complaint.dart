@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
 import '../services/api_client.dart';
 
@@ -11,33 +10,22 @@ class UserComplaintsPage extends StatefulWidget {
 class _UserComplaintsPageState extends State<UserComplaintsPage> {
   List complaints = [];
   bool isLoading = true;
-  String? loggedInUsername;
-
   @override
   void initState() {
     super.initState();
-    _loadUsername();
+    _checkAuthentication();
   }
 
-  Future<void> _loadUsername() async {
-    SharedPreferences prefs = await SharedPreferences.getInstance();
-    setState(() {
-      loggedInUsername = prefs.getString('username');
-    });
-
-    if (loggedInUsername != null) {
-      fetchComplaints();
+  Future<void> _checkAuthentication() async {
+    final token = await ApiClient.readToken();
+    if (token != null && token.isNotEmpty) {
+      await fetchComplaints();
+    } else if (mounted) {
+      setState(() => isLoading = false);
     }
   }
 
   Future<void> fetchComplaints() async {
-    if (loggedInUsername == null) {
-      setState(() {
-        isLoading = false;
-      });
-      return;
-    }
-
     final response = await ApiClient.get('/view_user_complaints');
 
     if (response.statusCode == 200) {
