@@ -34,7 +34,7 @@ from auth import issue_access_token, require_roles
 from password_reset import generate_reset_code, hash_reset_code, verify_reset_code, is_valid_new_password
 from resource_access import authority_assignment_filter, citizen_complaint_filter, authority_report_filter
 from evidence_storage import detect_image_type, store_evidence_image
-from notification_outbox import NOTIFICATION_SUBJECT, resolution_notification_body, retry_delay, retry_state, valid_recipient
+from notification_outbox import NOTIFICATION_SUBJECT, resolution_notification_body, retry_delay, retry_state, resolution_event_id, valid_recipient
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
 app = Flask(__name__, static_folder=None)
@@ -1250,7 +1250,7 @@ def update_authority_complaint_status():
             recipient = valid_recipient(processed_email.sender)
 
         if recipient:
-            event_id = f"complaint-resolved:{processed_email.id}"
+            event_id = resolution_event_id(processed_email.id)
             if db.session.get(NotificationOutbox, event_id) is None:
                 db.session.add(NotificationOutbox(
                     id=event_id,
@@ -1262,7 +1262,7 @@ def update_authority_complaint_status():
                 ))
         else:
             app.logger.warning(
-                "No verified recipient email found for resolved complaint %s",
+                "No registered recipient email found for resolved complaint %s",
                 processed_email.id,
             )
 
