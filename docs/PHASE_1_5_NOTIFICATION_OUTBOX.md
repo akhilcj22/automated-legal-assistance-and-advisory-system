@@ -8,7 +8,7 @@ For terminal authority status changes, the backend now performs the following in
 - Insert one notification outbox event using a unique event key.
 - Delete the active processed-complaint row.
 
-The database commit happens before any Gmail call. A notification failure therefore cannot roll back the complaint status or lose the durable notification event.
+The database commit happens before any Gmail call. A notification failure therefore cannot roll back the complaint status or lose the durable notification event. For citizen-submitted complaints, the processing path resolves the stored username to the account's registered email address before creating the processed complaint, so notifications are addressed to the email inbox rather than the display username.
 
 ## Outbox behavior
 
