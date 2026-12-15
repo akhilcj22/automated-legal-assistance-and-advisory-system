@@ -76,3 +76,5 @@ No product enhancements should be started until the release gate is complete.
 - Phase 1.4 private evidence storage: implemented in the merged backend and authority app. See `docs/PHASE_1_4_PRIVATE_EVIDENCE.md`.
 - Phase 1.5 notification outbox: implementation is under review in the current security PR. See `docs/PHASE_1_5_NOTIFICATION_OUTBOX.md`.
 - Phase 1.6 full release verification, route-level integration tests, email verification at registration, deployment secrets/HTTPS, backups and audit controls remain outstanding.
+
+- Phase 1.6 release verification: automated route-level security tests and lazy external-service initialization are under review. Infrastructure-dependent production checks remain open. See `docs/PHASE_1_6_RELEASE_VERIFICATION.md`.
