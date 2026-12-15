@@ -1235,8 +1235,8 @@ def update_authority_complaint_status():
 
     # Queue the notification in the same transaction as the status change.
     # Citizen complaints store a username in from_user, not an email address.
+    recipient = None
     if new_status == "resolved":
-        recipient = None
         if processed_email.user_complaint_id is not None:
             linked_complaint = db.session.get(
                 UserComplaint, processed_email.user_complaint_id
