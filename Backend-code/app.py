@@ -119,7 +119,7 @@ with app.app_context():
 
 gmail = Gmail()
 
-file_path = "BNS_off.xlsx"
+file_path = str(Path(__file__).resolve().parent / "BNS_off.xlsx")
 df = pd.read_excel(file_path, sheet_name="Sheet1")
 df = df[df['chapter'] != 1]
 df["combined_text"] = df["title"] + " " + df["description"] + " " + df["keywords"]
@@ -272,7 +272,7 @@ class LegalAssistant:
         return sections[:4]
 
 
-assistant = LegalAssistant("BNS_off.xlsx", api_key=API_KEY) if API_KEY else None
+assistant = LegalAssistant(str(Path(__file__).resolve().parent / "BNS_off.xlsx"), api_key=API_KEY) if API_KEY else None
 
 # Step 3: Process Emails
 def process_unread_emails(min_content_length=50):
@@ -903,7 +903,7 @@ class LegalChatbot:
         """
         Initialize the legal chatbot using an Excel knowledge base
         """
-        self.excel_file_path = "path_of_dataset file BNS_off.xlsx"
+        self.excel_file_path = excel_file_path
         self.api_key = api_key or os.getenv("GROQ_API_KEY")
         if not self.api_key:
             raise ValueError("GROQ_API_KEY is not configured")
@@ -1038,7 +1038,7 @@ class LegalChatbot:
             return ["I encountered an error processing your request."]
 
 # Initialize the chatbot
-excel_file = "path_of_dataset_file BNS_off.xlsx"  # ***DOUBLE CHECK THIS PATH***
+excel_file = str(Path(__file__).resolve().parent / "BNS_off.xlsx")
 legal_chatbot = None
 
 try:
