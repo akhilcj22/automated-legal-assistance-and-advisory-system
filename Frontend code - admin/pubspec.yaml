@@ -30,7 +30,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  http: ^0.13.4  # API requests
+  http: ^1.7.0  # API requests
   provider: ^6.1.6  # State management
   google_fonts: ^4.0.3  # Custom fonts
   go_router: ^10.0.0  # Routing
