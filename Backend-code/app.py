@@ -44,7 +44,7 @@ PRIVATE_EVIDENCE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
 MAX_EVIDENCE_BYTES = int(os.getenv("MAX_EVIDENCE_BYTES", str(3 * 1024 * 1024)))
 LEGACY_IMAGE_DIRS = (
     Path(__file__).resolve().parent / "static" / "images",
-    Path.cwd() / "static" / "images",
+    Path(__file__).resolve().parent.parent / "static" / "images",
 )
 secret_key = os.getenv("FLASK_SECRET_KEY")
 if not secret_key:
