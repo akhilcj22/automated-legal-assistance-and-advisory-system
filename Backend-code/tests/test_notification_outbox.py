@@ -42,19 +42,19 @@ class NotificationOutboxHelperTests(unittest.TestCase):
     def test_event_creation_is_idempotent(self):
         key = notification_event_key("42")
         first, created_first = ensure_notification_event(
-            self.session, TestOutboxEvent, key,
+            self.session, OutboxEventRecord, key,
             complaint_id="42", status="pending",
         )
         self.session.commit()
         second, created_second = ensure_notification_event(
-            self.session, TestOutboxEvent, key,
+            self.session, OutboxEventRecord, key,
             complaint_id="42", status="pending",
         )
         self.session.commit()
         self.assertTrue(created_first)
         self.assertFalse(created_second)
         self.assertEqual(first.id, second.id)
-        self.assertEqual(self.session.query(TestOutboxEvent).count(), 1)
+        self.assertEqual(self.session.query(OutboxEventRecord).count(), 1)
 
     def test_failures_are_retried_until_max_attempts(self):
         self.assertEqual(notification_failure_status(1), "pending")
