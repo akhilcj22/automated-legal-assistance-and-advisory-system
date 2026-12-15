@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
 
 import 'user_navbar.dart';
+import '../services/api_client.dart';
 
 class RegisterComplaint extends StatefulWidget {
   const RegisterComplaint({super.key});
@@ -40,27 +41,13 @@ class _RegisterComplaintState extends State<RegisterComplaint> {
       return;
     }
 
-    if (loggedInUsername == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('User not logged in. Please log in again.')),
-      );
-      return;
-    }
-
     final Map<String, String> data = {
       "subject": subjectController.text,
       "description": descriptionController.text,
       "status": "pending"
     };
 
-    final response = await http.post(
-      Uri.parse('http://localhost:5000/register_complaint'),
-      headers: {
-        "Content-Type": "application/json",
-        "Username": loggedInUsername!,  // Send username in headers
-      },
-      body: jsonEncode(data),
-    );
+    final response = await ApiClient.post('/register_complaint', body: data);
 
     if (response.statusCode == 200) {
       ScaffoldMessenger.of(context).showSnackBar(
