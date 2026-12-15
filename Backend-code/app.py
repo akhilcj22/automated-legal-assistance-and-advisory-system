@@ -143,15 +143,20 @@ with app.app_context():
         for table in ("processed_email", "report", "user", "authority")
     }
     migrations = {
-        "processed_email": ("authority_id", "user_complaint_id"),
-        "report": ("authority_id",),
-        "user": ("token_version",),
-        "authority": ("token_version",),
+        "processed_email": {
+            "authority_id": "INTEGER",
+            "user_complaint_id": "INTEGER",
+        },
+        "report": {"authority_id": "INTEGER"},
+        "user": {"token_version": "INTEGER NOT NULL DEFAULT 0"},
+        "authority": {"token_version": "INTEGER NOT NULL DEFAULT 0"},
     }
     for table, columns in migrations.items():
-        for column in columns:
+        for column, sql_type in columns.items():
             if column not in existing_columns[table]:
-                db.session.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0"))
+                db.session.execute(
+                    text(f"ALTER TABLE {table} ADD COLUMN {column} {sql_type}")
+                )
     for table in ("processed_email", "report"):
         db.session.execute(text(
             f"CREATE INDEX IF NOT EXISTS ix_{table}_authority_id ON {table} (authority_id)"
