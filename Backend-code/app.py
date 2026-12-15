@@ -720,7 +720,8 @@ def register_complaint():
     data = request.json
     subject = data.get("subject")
     description = data.get("description")
-    status = data.get("status", "pending")
+    # Citizens cannot choose or escalate complaint workflow status.
+    status = "pending"
 
     # Identity comes only from the verified bearer token.
     from_user = g.current_principal["username"]
