@@ -17,6 +17,11 @@ class ApiClient {
 
   static Future<String?> readToken() => _storage.read(key: _tokenKey);
 
+  static Future<bool> hasToken() async {
+    final token = await readToken();
+    return token != null && token.isNotEmpty;
+  }
+
   static Future<Map<String, String>> authHeaders() => _headers();
 
   static Future<Map<String, String>> _headers({bool authenticated = true}) async {
