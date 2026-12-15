@@ -857,10 +857,10 @@ def update_authority_complaint_status():
     data = request.get_json(silent=True) or {}
     requested_status = str(data.get('status', '')).strip().lower()
     status_map = {
-        "forwarded": "Forwarded",
-        "resolved": "Resolved",
-        "rejected": "Rejected",
-        "in progress": "In Progress",
+        "forwarded": "forwarded",
+        "resolved": "resolved",
+        "rejected": "rejected",
+        "in progress": "in progress",
     }
     new_status = status_map.get(requested_status)
     complaint_id = data.get('complaint_id')
@@ -887,7 +887,7 @@ def update_authority_complaint_status():
         user_complaint.status = new_status
 
     # Keep non-terminal status changes in the active queue.
-    if new_status not in {"Resolved", "Rejected"}:
+    if new_status not in {"resolved", "rejected"}:
         db.session.commit()
         return jsonify({'message': 'Complaint status updated.'}), 200
 
