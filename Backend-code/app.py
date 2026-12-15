@@ -34,6 +34,7 @@ from auth import issue_access_token, require_roles
 from password_reset import generate_reset_code, hash_reset_code, verify_reset_code, is_valid_new_password
 from resource_access import authority_assignment_filter, citizen_complaint_filter, authority_report_filter
 from evidence_storage import detect_image_type, store_evidence_image
+from notification_outbox import NOTIFICATION_SUBJECT, resolution_notification_body, retry_delay, retry_state, valid_recipient
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
 app = Flask(__name__, static_folder=None)
@@ -134,6 +135,20 @@ class ResolvedComplaint(db.Model):
     matches = db.Column(db.JSON, nullable=True)
     status = db.Column(db.String(50))
     authority_name = db.Column(db.String(255))
+
+class NotificationOutbox(db.Model):
+    id = db.Column(db.String(300), primary_key=True)
+    recipient_email = db.Column(db.String(254), nullable=False)
+    subject = db.Column(db.String(255), nullable=False)
+    body = db.Column(db.Text, nullable=False)
+    status = db.Column(db.String(20), nullable=False, default="pending", index=True)
+    attempts = db.Column(db.Integer, nullable=False, default=0)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, index=True)
+    next_attempt_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, index=True)
+    locked_at = db.Column(db.DateTime, nullable=True)
+    sent_at = db.Column(db.DateTime, nullable=True)
+    last_error = db.Column(db.String(100), nullable=True)
+
 
 class Report(db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -1094,32 +1109,88 @@ def view_authority_complaints():
 
     return jsonify(complaints_data), 200
 
-def track_status_changes():
-    conn = sqlite3.connect('instance/app.db')
-    cursor = conn.cursor()
-    cursor.execute("SELECT id, sender, subject, date, status from resolved_complaint WHERE status = 'resolved'")
-    resolved_rows = cursor.fetchall()
+def process_notification_outbox(batch_size=25, max_attempts=5):
+    """Deliver queued notifications with bounded retries (at-least-once)."""
+    now = datetime.utcnow()
+    stale_lock = now - timedelta(minutes=10)
 
-    for row_id, email,sub,date, status in resolved_rows:
-        send_email(email,sub,date)
-        cursor.execute("UPDATE resolved_complaint SET status = 'notified' WHERE id = ?", (row_id,))
-        conn.commit()
-        conn.close()
+    # Recover jobs abandoned by a worker that exited while sending.
+    NotificationOutbox.query.filter(
+        NotificationOutbox.status == "processing",
+        NotificationOutbox.locked_at < stale_lock,
+    ).update(
+        {"status": "pending", "locked_at": None},
+        synchronize_session=False,
+    )
+    db.session.commit()
 
-# Function to send email notification
-def send_email(email,sub,date):
-    REPLY_SUBJECT = "Status Update Notification- ALAAS"
-    REPLY_BODY = f"Dear User,\n\nYour complaint of \nSUBJECT '{sub}' dated '{date}'\n status has been updated to resolved.\n\nBest Regards,\nLegal Assistant"
+    event_ids = [
+        row.id for row in NotificationOutbox.query.filter(
+            NotificationOutbox.status == "pending",
+            NotificationOutbox.next_attempt_at <= now,
+        ).order_by(NotificationOutbox.created_at.asc()).limit(batch_size).all()
+    ]
 
-    params = {
-        "to": email,
-        "sender":"alaas072424@gmail.com",
-        "subject": REPLY_SUBJECT ,
-        "msg_plain": REPLY_BODY,
+    sent = 0
+    retried = 0
+    permanently_failed = 0
+    for event_id in event_ids:
+        claimed = NotificationOutbox.query.filter(
+            NotificationOutbox.id == event_id,
+            NotificationOutbox.status == "pending",
+            NotificationOutbox.next_attempt_at <= datetime.utcnow(),
+        ).update(
+            {
+                "status": "processing",
+                "locked_at": datetime.utcnow(),
+                "attempts": NotificationOutbox.attempts + 1,
+            },
+            synchronize_session=False,
+        )
+        db.session.commit()
+        if claimed != 1:
+            continue
+
+        event = db.session.get(NotificationOutbox, event_id)
+        if event is None:
+            continue
+
+        try:
+            gmail.send_message(
+                to=event.recipient_email,
+                sender=os.getenv("NOTIFICATION_SENDER", "alaas072424@gmail.com"),
+                subject=event.subject,
+                msg_plain=event.body,
+            )
+        except Exception as exc:
+            event.status = retry_state(event.attempts, max_attempts)
+            event.next_attempt_at = datetime.utcnow() + retry_delay(event.attempts)
+            event.locked_at = None
+            # Store only the exception class; provider errors can contain addresses or tokens.
+            event.last_error = type(exc).__name__[:100]
+            if event.status == "failed":
+                permanently_failed += 1
+            else:
+                retried += 1
+            db.session.commit()
+            app.logger.warning(
+                "Notification delivery failed for event %s (attempt %s)",
+                event.id,
+                event.attempts,
+            )
+        else:
+            event.status = "sent"
+            event.sent_at = datetime.utcnow()
+            event.locked_at = None
+            event.last_error = None
+            db.session.commit()
+            sent += 1
+
+    return {
+        "sent": sent,
+        "retry_scheduled": retried,
+        "permanently_failed": permanently_failed,
     }
-
-    message = gmail.send_message(**params)
-    print(f"Notification sent to {email}")
 
 
 @app.route('/update_authority_complaint_status', methods=['PUT'])
@@ -1162,6 +1233,39 @@ def update_authority_complaint_status():
         db.session.commit()
         return jsonify({'message': 'Complaint status updated.'}), 200
 
+    # Queue the notification in the same transaction as the status change.
+    # Citizen complaints store a username in from_user, not an email address.
+    if new_status == "resolved":
+        recipient = None
+        if processed_email.user_complaint_id is not None:
+            linked_complaint = db.session.get(
+                UserComplaint, processed_email.user_complaint_id
+            )
+            if linked_complaint is not None:
+                citizen = User.query.filter_by(
+                    username=linked_complaint.from_user
+                ).first()
+                recipient = valid_recipient(citizen.email) if citizen else None
+        else:
+            recipient = valid_recipient(processed_email.sender)
+
+        if recipient:
+            event_id = f"complaint-resolved:{processed_email.id}"
+            if db.session.get(NotificationOutbox, event_id) is None:
+                db.session.add(NotificationOutbox(
+                    id=event_id,
+                    recipient_email=recipient,
+                    subject=NOTIFICATION_SUBJECT,
+                    body=resolution_notification_body(
+                        processed_email.subject, processed_email.date
+                    ),
+                ))
+        else:
+            app.logger.warning(
+                "No verified recipient email found for resolved complaint %s",
+                processed_email.id,
+            )
+
     # Move terminal states to the resolved table.
     resolved_complaint = ResolvedComplaint(
         id=processed_email.id,
@@ -1180,9 +1284,13 @@ def update_authority_complaint_status():
 
     # Commit all changes
     db.session.commit()
-    track_status_changes()
-    
-    return jsonify({'message': 'Status updated, complaint resolved and moved to ResolvedComplaint table.'})
+
+    return jsonify({
+        'message': 'Status updated and complaint moved to ResolvedComplaint table.',
+        'notification_queued': bool(
+            new_status == "resolved" and recipient
+        ),
+    }), 200
 
 
 #------------
