@@ -9,22 +9,11 @@ import os
 import re
 from pathlib import Path
 from sqlite3 import IntegrityError
-import numpy as np
 import pandas as pd
 from flask import Flask, json, render_template, request, jsonify, session, g, abort, send_file
 from flask_cors import CORS
 from flask_bcrypt import Bcrypt
 from flask_sqlalchemy import SQLAlchemy
-from simplegmail import Gmail
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.metrics.pairwise import cosine_similarity
-from sentence_transformers import SentenceTransformer, util
-from groq import Groq
-from proceed import Summarizer
-from langchain_text_splitters import RecursiveCharacterTextSplitter
-from langchain_huggingface import HuggingFaceEmbeddings
-from langchain_community.vectorstores import FAISS
-from langchain_core.documents import Document
 from dotenv import load_dotenv
 from datetime import datetime, timedelta
 from sqlalchemy.orm import sessionmaker
@@ -60,7 +49,9 @@ app.config["MAX_CONTENT_LENGTH"] = int(os.getenv("MAX_UPLOAD_BYTES", str(5 * 102
 allowed_origins = [origin.strip() for origin in os.getenv("CORS_ORIGINS", "").split(",") if origin.strip()]
 CORS(app, origins=allowed_origins, supports_credentials=True)
 bcrypt = Bcrypt(app)
-app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///app.db'
+app.config['SQLALCHEMY_DATABASE_URI'] = os.getenv(
+    "DATABASE_URL", "sqlite:///app.db"
+)
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 db = SQLAlchemy(app)
 
@@ -258,29 +249,70 @@ def _authority_assignment_filter(model, authority):
         model, authority.id, authority.name, allow_legacy_name=allow_legacy
     )
 
-gmail = Gmail()
-
-file_path = str(Path(__file__).resolve().parent / "BNS_off.xlsx")
-df = pd.read_excel(file_path, sheet_name="Sheet1")
-df = df[df['chapter'] != 1]
-df["combined_text"] = df["title"] + " " + df["description"] + " " + df["keywords"]
-df['section'] = df['section'].astype(str).str.strip().str.lower()
-df['section'] = df['section'].apply(lambda x: unicodedata.normalize('NFKC', x))
-# ✅ Initialize NLP Models
-tfidf_vectorizer = TfidfVectorizer(stop_words="english")
-tfidf_matrix = tfidf_vectorizer.fit_transform(df["combined_text"])
-sbert_model = SentenceTransformer("all-MiniLM-L6-v2")
-# ✅ Groq AI for Summarization
 API_KEY = os.getenv("GROQ_API_KEY")
-client = Groq(api_key=API_KEY) if API_KEY else None
-# ✅ Process Emails Storage
+gmail = None
+client = None
+assistant = None
+legal_chatbot = None
+_bns_reference_df = None
+
+
+def get_gmail():
+    """Create the Gmail client only when a mail operation is requested."""
+    global gmail
+    if gmail is None:
+        from simplegmail import Gmail
+        gmail = Gmail()
+    return gmail
+
+
+def get_groq_client():
+    """Create the Groq client only when an AI operation is requested."""
+    global client
+    if client is None:
+        if not API_KEY:
+            raise RuntimeError("GROQ_API_KEY is not configured")
+        from groq import Groq
+        client = Groq(api_key=API_KEY)
+    return client
+
+
+def get_legal_assistant():
+    """Load the legal-section retrieval model on the first email-processing job."""
+    global assistant
+    if assistant is None:
+        if not API_KEY:
+            raise RuntimeError("GROQ_API_KEY is not configured")
+        assistant = LegalAssistant(
+            str(Path(__file__).resolve().parent / "BNS_off.xlsx"),
+            api_key=API_KEY,
+        )
+    return assistant
+
+
+def get_bns_reference_dataframe():
+    """Load the small BNS reference sheet only when a section lookup is requested."""
+    global _bns_reference_df
+    if _bns_reference_df is None:
+        path = Path(__file__).resolve().parent / "BNS_off.xlsx"
+        frame = pd.read_excel(path, sheet_name="Sheet1")
+        frame = frame[frame["chapter"] != 1].copy()
+        frame["section"] = frame["section"].astype(str).str.strip().str.lower()
+        frame["section"] = frame["section"].apply(
+            lambda value: unicodedata.normalize("NFKC", value)
+        )
+        _bns_reference_df = frame
+    return _bns_reference_df
+
+
+# Process Emails Storage
 processed_emails = []
 # -----------------------------
 # ✅ Functions
 # -----------------------------
 def classify_email(user_message):
     """Classifies whether an email is a legal complaint or not."""
-    classification = client.chat.completions.create(
+    classification = get_groq_client().chat.completions.create(
         model="llama3-70b-8192",
         messages=[
             {
@@ -302,7 +334,7 @@ def classify_email(user_message):
 
 def summarize_legal(user_message):
     """Generates a concise legal summary and precise legal keywords for matching with Bharatiya Nyaya Sanhita sections."""
-    completion = client.chat.completions.create(
+    completion = get_groq_client().chat.completions.create(
         model="llama3-70b-8192",  
         messages=[
             {
@@ -346,12 +378,17 @@ class LegalAssistant:
     def __init__(self, excel_file_path, api_key):
         self.excel_file_path = excel_file_path
         self.api_key = api_key
+        from groq import Groq
+        from langchain_huggingface import HuggingFaceEmbeddings
         self.client = Groq(api_key=self.api_key)
         self.embeddings = HuggingFaceEmbeddings(model_name="sentence-transformers/all-MiniLM-L6-v2")
         self.load_data()
 
     def load_data(self):
         """Load legal data and create vector store using FAISS."""
+        from langchain_community.vectorstores import FAISS
+        from langchain_core.documents import Document
+        from langchain_text_splitters import RecursiveCharacterTextSplitter
         df = pd.read_excel(self.excel_file_path, engine='openpyxl')
         documents = []
 
@@ -413,13 +450,11 @@ class LegalAssistant:
         return sections[:4]
 
 
-assistant = LegalAssistant(str(Path(__file__).resolve().parent / "BNS_off.xlsx"), api_key=API_KEY) if API_KEY else None
-
 # Step 3: Process Emails
 def process_unread_emails(min_content_length=50):
     try:
         # Get unread messages
-        messages = gmail.get_unread_inbox()
+        messages = get_gmail().get_unread_inbox()
 
         if not messages:
             print("No emails found in the inbox.")
@@ -467,7 +502,7 @@ def process_unread_emails(min_content_length=50):
                 # Get matched IPC sections
                 matched_ipc_sections = None
                 if summary and summary != "No content":
-                    matched_ipc_sections = assistant.generate_response(legal_summary)
+                    matched_ipc_sections = get_legal_assistant().generate_response(legal_summary)
 
                 matches = []
                 if matched_ipc_sections is not None and len(matched_ipc_sections) > 0:
@@ -563,7 +598,7 @@ def process_messages_from_db(min_content_length=50):
                 # Get matched sections from LLaMA
                 matched_ipc_sections = []
                 if summary != "No content":
-                    matched_ipc_sections = assistant.generate_response(legal_summary)
+                    matched_ipc_sections = get_legal_assistant().generate_response(legal_summary)
 
                 # Transform to the expected format
                 matches = [{"section": section} for section in matched_ipc_sections] if matched_ipc_sections else []
@@ -615,10 +650,12 @@ def get_summary_for_section(section):
     print(f"Extracted Section Number: {section_number}")
 
     # Ensure section_number is found before filtering the DataFrame
+    df = get_bns_reference_dataframe()
     row = df[df['section'] == section_number]
 
     if not row.empty:
         description = row.iloc[0]['description']
+        from proceed import Summarizer
         summarizer = Summarizer()
         return summarizer.summarize(description)
     else:
@@ -908,7 +945,7 @@ def request_password_reset():
 
     if reset_code is not None and user is not None:
         try:
-            gmail.send_message(
+            get_gmail().send_message(
                 to=user.email,
                 sender=os.getenv("PASSWORD_RESET_SENDER", "alaas072424@gmail.com"),
                 subject="ALAAS password reset code",
@@ -1156,7 +1193,7 @@ def process_notification_outbox(batch_size=25, max_attempts=5):
             continue
 
         try:
-            gmail.send_message(
+            get_gmail().send_message(
                 to=event.recipient_email,
                 sender=os.getenv("NOTIFICATION_SENDER", "alaas072424@gmail.com"),
                 subject=event.subject,
@@ -1305,6 +1342,8 @@ class LegalChatbot:
         self.api_key = api_key or os.getenv("GROQ_API_KEY")
         if not self.api_key:
             raise ValueError("GROQ_API_KEY is not configured")
+        from groq import Groq
+        from langchain_huggingface import HuggingFaceEmbeddings
         self.client = Groq(api_key=self.api_key)
         self.embeddings = HuggingFaceEmbeddings(model_name="sentence-transformers/all-MiniLM-L6-v2")
         self.load_data()
@@ -1327,6 +1366,9 @@ class LegalChatbot:
 
         print(f"Loaded database with {len(df)} rows and {len(df.columns)} columns")
 
+        from langchain_community.vectorstores import FAISS
+        from langchain_core.documents import Document
+        from langchain_text_splitters import RecursiveCharacterTextSplitter
         documents = []
         for idx, row in df.iterrows():
             try:
@@ -1435,42 +1477,45 @@ class LegalChatbot:
             print(f"Error parsing response: {e}")
             return ["I encountered an error processing your request."]
 
-# Initialize the chatbot
-excel_file = str(Path(__file__).resolve().parent / "BNS_off.xlsx")
-legal_chatbot = None
-
-try:
-    if API_KEY and Path(excel_file).is_file():
+def get_legal_chatbot():
+    """Initialize the public legal chatbot only when its endpoint is used."""
+    global legal_chatbot
+    if legal_chatbot is None:
+        if not API_KEY:
+            raise RuntimeError("GROQ_API_KEY is not configured")
+        excel_file = str(Path(__file__).resolve().parent / "BNS_off.xlsx")
+        if not Path(excel_file).is_file():
+            raise RuntimeError("BNS knowledge base is unavailable")
         legal_chatbot = LegalChatbot(excel_file, api_key=API_KEY)
-        print("Legal chatbot initialized successfully!")
-    else:
-        print("Legal chatbot disabled: configure GROQ_API_KEY and a valid BNS dataset path.")
-except Exception as e:
-    print(f"Error initializing legal chatbot: {e}")
-    # Print the exception itself for more details
-    print(e)
-    
+    return legal_chatbot
+
+
 @app.route('/ask', methods=['POST'])
 def ask():
-    if not legal_chatbot:
-        return jsonify({"error": "Legal chatbot not initialized properly"}), 500
-
-    data = request.get_json()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "Invalid request payload"}), 400
     legal_question = data.get('question', '')
 
-    if not legal_question:
+    if not isinstance(legal_question, str) or not legal_question.strip():
         return jsonify({"error": "No legal question provided"}), 400
+    if len(legal_question) > 5000:
+        return jsonify({"error": "Question exceeds the allowed length"}), 400
 
     try:
-        response = legal_chatbot.generate_response(legal_question)
-        
-        # If response is a list, join it into a single string
+        chatbot = get_legal_chatbot()
+    except Exception:
+        app.logger.exception("Legal chatbot initialization failed")
+        return jsonify({"error": "Legal chatbot is temporarily unavailable"}), 503
+
+    try:
+        response = chatbot.generate_response(legal_question)
         if isinstance(response, list):
             response = " ".join(response)
-        
         return jsonify({"response": response})
-    except Exception as e:
-        return jsonify({"error": f"Error generating response: {str(e)}"}), 500
+    except Exception:
+        app.logger.exception("Legal chatbot request failed")
+        return jsonify({"error": "Unable to process the legal question right now"}), 500
 
 # -------------------------------
 # ✅ EVIDENCE COLLECTION ROUTES
