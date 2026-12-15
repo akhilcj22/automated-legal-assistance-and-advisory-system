@@ -835,11 +835,12 @@ def view_user_complaints():
 
 @app.route('/login_authority', methods=['POST'])
 def login_authority():
-    data = request.json
+    data = request.get_json(silent=True) or {}
     name = data.get('name')
     password = data.get('password')
 
-    authority = Authority.query.filter_by(name=name).first()
+    matching_authorities = Authority.query.filter_by(name=name).all()
+    authority = matching_authorities[0] if len(matching_authorities) == 1 else None
     if authority and authority.check_password(password):
         token = issue_access_token(subject=authority.id, role="authority", authority_name=authority.name)
         return jsonify({
