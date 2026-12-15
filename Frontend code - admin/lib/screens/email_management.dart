@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
+import '../services/api_client.dart';
 
 class EmailListPage extends StatefulWidget {
   @override
@@ -18,7 +19,7 @@ class _EmailListPageState extends State<EmailListPage> {
       statusMessage = 'Loading emails...';
     });
     try {
-      final response = await http.get(Uri.parse('http://localhost:5000/emails'));
+      final response = await AdminApiClient.get('/emails');
       if (response.statusCode == 200) {
         final data = json.decode(response.body);
         setState(() {
@@ -40,7 +41,7 @@ class _EmailListPageState extends State<EmailListPage> {
       statusMessage = 'Reloading emails...';
     });
     try {
-      final response = await http.get(Uri.parse('http://localhost:5000/reload'));
+      final response = await AdminApiClient.get('/reload');
       if (response.statusCode == 200) {
         final data = json.decode(response.body);
         setState(() {
@@ -141,10 +142,9 @@ class _EmailCardState extends State<EmailCard> {
     setState(() => isUpdating = true);
 
     try {
-      final response = await http.post(
-        Uri.parse('http://localhost:5000/update_status/$emailId'),
-        headers: {'Content-Type': 'application/json'},
-        body: json.encode({"status": status, "authority": selectedAuthority}),
+      final response = await AdminApiClient.post(
+        '/update_status/$emailId',
+        body: {'status': status, 'authority': selectedAuthority},
       );
 
       if (response.statusCode == 200) {
