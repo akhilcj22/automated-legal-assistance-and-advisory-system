@@ -49,3 +49,5 @@ Source reviewed: Backend-code/app.py on the Phase 1 branch. This is a source-lev
 - Citizen and authority complaint ownership is enforced by stable database IDs.
 - Password recovery uses short-lived, single-use email codes; see `docs/PHASE_1_3_PASSWORD_RECOVERY.md`.
 - Evidence uploads are stored outside Flask's public static directory and served through an authority-scoped endpoint; see `docs/PHASE_1_4_PRIVATE_EVIDENCE.md`.
+
+- `PUT /update_authority_complaint_status` queues resolution email delivery in the same transaction as the terminal status update. The separate notification worker sends with bounded retries; see `docs/PHASE_1_5_NOTIFICATION_OUTBOX.md`.
