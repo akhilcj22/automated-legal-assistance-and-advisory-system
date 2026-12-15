@@ -33,6 +33,7 @@ class NotificationOutboxHelperTests(unittest.TestCase):
         self.assertIsNone(valid_recipient("citizen_username"))
         self.assertIsNone(valid_recipient("not-an-email"))
         self.assertIsNone(valid_recipient("user @example.com"))
+        self.assertIsNone(valid_recipient("Citizen <user @example.com>"))
         self.assertIsNone(valid_recipient(None))
 
     def test_resolution_notification_has_expected_subject_and_content(self):
