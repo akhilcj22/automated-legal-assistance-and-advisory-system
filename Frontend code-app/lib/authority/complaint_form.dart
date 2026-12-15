@@ -1,6 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
-import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
 import '../services/api_client.dart';
 
@@ -53,7 +51,7 @@ class _AuthorityComplaintsPageState extends State<AuthorityComplaintsPage> {
   }
 }
 
-  Future<void> updateStatus(String newStatus, int complaintId) async {
+  Future<void> updateStatus(String newStatus, String complaintId) async {
     final response = await ApiClient.put(
       '/update_authority_complaint_status',
       body: {'status': newStatus, 'complaint_id': complaintId.toString()},
@@ -91,7 +89,7 @@ class _AuthorityComplaintsPageState extends State<AuthorityComplaintsPage> {
     );
   }
 
-  Widget _statusDropdown(String currentStatus, int complaintId) {
+  Widget _statusDropdown(String currentStatus, String complaintId) {
     // Ensure 'currentStatus' is always in lowercase or consistent case.
     String dropdownValue = currentStatus.toLowerCase();
 
@@ -134,7 +132,7 @@ class _AuthorityComplaintsPageState extends State<AuthorityComplaintsPage> {
                       matches = [matches.toString()];
                     }
 
-                    final complaintId = int.tryParse(complaint['id'].toString()) ?? 0;
+                    final complaintId = complaint['id'].toString();
 
                     return Card(
                       margin: EdgeInsets.all(10),
