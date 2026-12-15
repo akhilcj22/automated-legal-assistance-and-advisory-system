@@ -18,6 +18,13 @@ def valid_recipient(value):
     return address
 
 
+def resolution_event_id(complaint_id):
+    value = str(complaint_id).strip()
+    if not value or len(value) > 255:
+        raise ValueError("Invalid complaint ID")
+    return f"complaint-resolved:{value}"
+
+
 def resolution_notification_body(subject, complaint_date):
     subject = (subject or "your complaint").strip()
     complaint_date = (complaint_date or "the submitted date").strip()
