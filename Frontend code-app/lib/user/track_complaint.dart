@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
+import '../services/api_client.dart';
 
 class UserComplaintsPage extends StatefulWidget {
   @override
@@ -38,13 +39,7 @@ class _UserComplaintsPageState extends State<UserComplaintsPage> {
       return;
     }
 
-    final response = await http.get(
-      Uri.parse('http://localhost:5000/view_user_complaints'),
-      headers: {
-        "Content-Type": "application/json",
-        "Username": loggedInUsername!,  // Correctly passing username in headers
-      },
-    );
+    final response = await ApiClient.get('/view_user_complaints');
 
     if (response.statusCode == 200) {
       setState(() {
