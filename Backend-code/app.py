@@ -190,12 +190,15 @@ with app.app_context():
              and not (directory / legacy_name).is_symlink()),
             None,
         )
-        if legacy_path is None or legacy_path.stat().st_size > MAX_EVIDENCE_BYTES:
+        if legacy_path is None:
             report.image_url = None
             continue
         try:
+            if legacy_path.stat().st_size > MAX_EVIDENCE_BYTES:
+                report.image_url = None
+                continue
             extension, _ = detect_image_type(legacy_path.read_bytes())
-        except ValueError:
+        except (OSError, ValueError):
             report.image_url = None
             continue
         private_name = f"{uuid.uuid4().hex}.{extension}"
@@ -1447,12 +1450,13 @@ def create_complaint():
             return jsonify({"error": "Title, description, location, and time are required"}), 400
         if len(title) > 100 or len(description) > 10000 or len(location) > 200:
             return jsonify({"error": "One or more complaint fields exceed the allowed length"}), 400
+        if not isinstance(image_data, str) or not image_data:
+            return jsonify({"error": "A valid evidence image is required"}), 400
 
         time_obj = datetime.fromisoformat(time_value)
-        if image_data:
-            stored_filename = store_evidence_image(
-                image_data, PRIVATE_EVIDENCE_DIR, MAX_EVIDENCE_BYTES
-            )
+        stored_filename = store_evidence_image(
+            image_data, PRIVATE_EVIDENCE_DIR, MAX_EVIDENCE_BYTES
+        )
 
         complaint = Report(
             title=title.strip(),
