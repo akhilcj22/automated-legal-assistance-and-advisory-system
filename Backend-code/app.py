@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import datetime
 import sqlite3
 import unicodedata
@@ -23,12 +24,13 @@ from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_community.vectorstores import FAISS
 from langchain_core.documents import Document
 from dotenv import load_dotenv
-from datetime import datetime
+from datetime import datetime, timedelta
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy import create_engine, text, inspect
 from flask import send_from_directory
 from werkzeug.security import generate_password_hash, check_password_hash
 from auth import issue_access_token, require_roles
+from password_reset import generate_reset_code, hash_reset_code, verify_reset_code, is_valid_new_password
 from resource_access import authority_assignment_filter, citizen_complaint_filter, authority_report_filter
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
@@ -68,6 +70,7 @@ class User(db.Model):
     username = db.Column(db.String(50), unique=True, nullable=False)
     email = db.Column(db.String(100), unique=True, nullable=False)
     password_hash = db.Column(db.String(256), nullable=False)  # Store hashed password
+    token_version = db.Column(db.Integer, nullable=False, default=0)
 
     def set_password(self, password):
         """Hash password before storing it"""
@@ -77,12 +80,24 @@ class User(db.Model):
         """Check if the password matches the stored hash"""
         return check_password_hash(self.password_hash, password)
 
+class PasswordResetChallenge(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, nullable=True, index=True)
+    token_hash = db.Column(db.String(64), nullable=True)
+    request_ip_hash = db.Column(db.String(64), nullable=False, index=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, index=True)
+    expires_at = db.Column(db.DateTime, nullable=True)
+    used_at = db.Column(db.DateTime, nullable=True)
+    attempts = db.Column(db.Integer, nullable=False, default=0)
+
+
 class Authority(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(100), nullable=False)
     email = db.Column(db.String(100), unique=True, nullable=False)
     password_hash = db.Column(db.String(200), nullable=False)  # Rename to password_hash
     state = db.Column(db.String(50), nullable=False)
+    token_version = db.Column(db.Integer, nullable=False, default=0)
 
     def set_password(self, password):
         self.password_hash = generate_password_hash(password)
@@ -125,16 +140,19 @@ with app.app_context():
     # Additive SQLite migration for existing installations.
     existing_columns = {
         table: {column["name"] for column in inspect(db.engine).get_columns(table)}
-        for table in ("processed_email", "report")
+        for table in ("processed_email", "report", "user", "authority")
     }
     migrations = {
         "processed_email": ("authority_id", "user_complaint_id"),
         "report": ("authority_id",),
+        "user": ("token_version",),
+        "authority": ("token_version",),
     }
     for table, columns in migrations.items():
         for column in columns:
             if column not in existing_columns[table]:
-                db.session.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} INTEGER"))
+                db.session.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0"))
+    for table in ("processed_email", "report"):
         db.session.execute(text(
             f"CREATE INDEX IF NOT EXISTS ix_{table}_authority_id ON {table} (authority_id)"
         ))
@@ -150,7 +168,12 @@ def _current_authority():
         authority_id = int(g.current_principal["sub"])
     except (KeyError, TypeError, ValueError):
         return None
-    return db.session.get(Authority, authority_id)
+    authority = db.session.get(Authority, authority_id)
+    if authority is None:
+        return None
+    if g.current_principal.get("token_version", 0) != authority.token_version:
+        return None
+    return authority
 
 
 def _authority_assignment_filter(model, authority):
@@ -744,7 +767,12 @@ def login_user():
     if not user or not user.check_password(password):
         return jsonify({'error': 'Invalid username or password'}), 401
 
-    token = issue_access_token(subject=user.id, role="citizen", username=user.username)
+    token = issue_access_token(
+        subject=user.id,
+        role="citizen",
+        username=user.username,
+        token_version=user.token_version,
+    )
     return jsonify({
         'message': 'Login successful',
         'username': user.username,
@@ -755,13 +783,123 @@ def login_user():
     }), 200
 
 
+@app.route('/password-reset/request', methods=['POST'])
+def request_password_reset():
+    data = request.get_json(silent=True) or {}
+    username = data.get("username")
+    now = datetime.utcnow()
+    ip_hash = hashlib.sha256((request.remote_addr or "unknown").encode("utf-8")).hexdigest()
+    generic_response = {
+        "message": "If the account exists, reset instructions have been sent to its registered email address."
+    }
+
+    PasswordResetChallenge.query.filter(
+        PasswordResetChallenge.created_at < now - timedelta(days=7)
+    ).delete(synchronize_session=False)
+
+    recent_ip_requests = PasswordResetChallenge.query.filter_by(
+        request_ip_hash=ip_hash
+    ).filter(PasswordResetChallenge.created_at >= now - timedelta(hours=1)).count()
+    if recent_ip_requests >= 5:
+        db.session.commit()
+        return jsonify(generic_response), 200
+
+    user = User.query.filter_by(username=username).first() if isinstance(username, str) else None
+    challenge = PasswordResetChallenge(
+        request_ip_hash=ip_hash,
+        created_at=now,
+    )
+    reset_code = None
+
+    if user is not None:
+        recent_user_requests = PasswordResetChallenge.query.filter_by(
+            user_id=user.id
+        ).filter(PasswordResetChallenge.created_at >= now - timedelta(hours=1)).count()
+        if recent_user_requests < 3:
+            PasswordResetChallenge.query.filter_by(
+                user_id=user.id, used_at=None
+            ).update({"used_at": now}, synchronize_session=False)
+            reset_code = generate_reset_code()
+            challenge.user_id = user.id
+            challenge.token_hash = hash_reset_code(reset_code)
+            challenge.expires_at = now + timedelta(minutes=10)
+
+    db.session.add(challenge)
+    db.session.commit()
+
+    if reset_code is not None and user is not None:
+        try:
+            gmail.send_message(
+                to=user.email,
+                sender=os.getenv("PASSWORD_RESET_SENDER", "alaas072424@gmail.com"),
+                subject="ALAAS password reset code",
+                msg_plain=(
+                    f"Your ALAAS password reset code is {reset_code}. "
+                    "It expires in 10 minutes and can be used only once. "
+                    "If you did not request this, you can ignore this email."
+                ),
+            )
+        except Exception:
+            # Do not expose delivery failures or the account's existence to the caller.
+            challenge.used_at = datetime.utcnow()
+            db.session.commit()
+
+    return jsonify(generic_response), 200
+
+
+@app.route('/password-reset/confirm', methods=['POST'])
+def confirm_password_reset():
+    data = request.get_json(silent=True) or {}
+    username = data.get("username")
+    reset_code = data.get("code")
+    new_password = data.get("new_password")
+
+    if not is_valid_new_password(new_password):
+        return jsonify({"error": "Password must be between 10 and 128 characters."}), 400
+    if not isinstance(username, str) or not isinstance(reset_code, str):
+        return jsonify({"error": "Invalid or expired reset code."}), 400
+
+    user = User.query.filter_by(username=username).first()
+    if user is None:
+        return jsonify({"error": "Invalid or expired reset code."}), 400
+
+    now = datetime.utcnow()
+    challenge = PasswordResetChallenge.query.filter_by(
+        user_id=user.id,
+        used_at=None,
+    ).filter(
+        PasswordResetChallenge.token_hash.isnot(None),
+        PasswordResetChallenge.expires_at > now,
+    ).order_by(PasswordResetChallenge.created_at.desc()).first()
+
+    if challenge is None or challenge.attempts >= 5:
+        return jsonify({"error": "Invalid or expired reset code."}), 400
+
+    if not verify_reset_code(reset_code.strip(), challenge.token_hash):
+        challenge.attempts += 1
+        db.session.commit()
+        return jsonify({"error": "Invalid or expired reset code."}), 400
+
+    user.set_password(new_password)
+    user.token_version += 1
+    PasswordResetChallenge.query.filter_by(
+        user_id=user.id,
+        used_at=None,
+    ).update({"used_at": now}, synchronize_session=False)
+    db.session.commit()
+
+    return jsonify({"message": "Password reset successfully. Please log in again."}), 200
+
+
+# Legacy endpoints remain disabled to prevent username-only password resets.
 @app.route('/verify_user', methods=['POST'])
 def verify_user():
-    return jsonify({"error": "Password recovery is temporarily unavailable while secure verification is implemented."}), 410
+    return jsonify({"error": "Use /password-reset/request."}), 410
+
 
 @app.route('/reset_password', methods=['POST'])
 def reset_password():
-    return jsonify({"error": "Password recovery is temporarily unavailable while secure verification is implemented."}), 410
+    return jsonify({"error": "Use /password-reset/confirm."}), 410
     
 @app.route('/register_complaint', methods=['POST'])
 @require_roles('citizen')
@@ -777,8 +915,8 @@ def register_complaint():
     except (KeyError, TypeError, ValueError):
         return jsonify({"error": "Invalid citizen identity"}), 401
     user = db.session.get(User, user_id)
-    if user is None:
-        return jsonify({"error": "Citizen account no longer exists"}), 401
+    if user is None or g.current_principal.get("token_version", 0) != user.token_version:
+        return jsonify({"error": "Citizen session is no longer valid"}), 401
     from_user = user.username
 
     # Get system's current date and time
@@ -811,8 +949,8 @@ def view_user_complaints():
     except (KeyError, TypeError, ValueError):
         return jsonify({"error": "Invalid citizen identity"}), 401
     user = db.session.get(User, user_id)
-    if user is None:
-        return jsonify({"error": "Citizen account no longer exists"}), 401
+    if user is None or g.current_principal.get("token_version", 0) != user.token_version:
+        return jsonify({"error": "Citizen session is no longer valid"}), 401
 
     complaints = UserComplaint.query.filter(
         citizen_complaint_filter(UserComplaint, user.username)
@@ -843,7 +981,12 @@ def login_authority():
     matching_authorities = Authority.query.filter_by(name=name).all()
     authority = matching_authorities[0] if len(matching_authorities) == 1 else None
     if authority and authority.check_password(password):
-        token = issue_access_token(subject=authority.id, role="authority", authority_name=authority.name)
+        token = issue_access_token(
+            subject=authority.id,
+            role="authority",
+            authority_name=authority.name,
+            token_version=authority.token_version,
+        )
         return jsonify({
             'message': 'Login successful',
             'authority_name': authority.name,
@@ -1198,64 +1341,3 @@ def get_complaint(id):
 def serve_image(filename):
     authority = _current_authority()
     if authority is None:
-        abort(401)
-    report = Report.query.filter_by(
-        image_url=f"/static/images/{filename}",
-        authority_id=authority.id,
-    ).first()
-    if report is None:
-        abort(404)
-    return send_from_directory('static/images', filename)
-
-@app.route('/complaints', methods=['POST'])
-@require_roles('authority')
-def create_complaint():
-    authority = _current_authority()
-    if authority is None:
-        return jsonify({"error": "Authority account no longer exists"}), 401
-    data = request.get_json(silent=True) or {}
-    try:
-        # Decode the base64 encoded image if it exists
-        image_data = data.get('image_url')
-        image_path = None
-        if image_data:
-            decoded_image = base64.b64decode(image_data)
-            # Save the image to a file
-            image_filename = f"{datetime.now().timestamp()}.png"
-            image_path = os.path.join("static/images", image_filename)
-            os.makedirs(os.path.dirname(image_path), exist_ok=True)  # Ensure directory exists
-            with open(image_path, 'wb') as img_file:
-                img_file.write(decoded_image)
-            image_url = f"/static/images/{image_filename}"  # Relative path for the image
-        else:
-            image_url = None
-
-        # Ensure time is in the correct format
-        time_obj = datetime.fromisoformat(data['time'])
-
-        # Create and save the complaint in the database
-        complaint = Report(
-            title=data['title'],
-            description=data['description'],
-            location=data['location'],
-            time=time_obj.isoformat(),  # Store as ISO format string
-            image_url=image_url,
-            authority_id=authority.id,
-        )
-        db.session.add(complaint)
-        db.session.commit()
-
-        return jsonify({
-            "message": "Complaint registered successfully!",
-            "complaint_id": complaint.id,
-            "image_url": request.host_url.rstrip('/') + image_url if image_url else None  # Full URL for the image
-        }), 201
-    except Exception as e:
-        print(f"Error while creating complaint: {e}")
-        return jsonify({"message": "Failed to register complaint."}), 400
-    
-
-# Run the Flask app
-if __name__ == '__main__':
-    port = int(os.environ.get("PORT", 8080))
-    app.run(host='0.0.0.0', port=port, debug=False)
