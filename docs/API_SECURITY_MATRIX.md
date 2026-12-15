@@ -1,53 +1,53 @@
-# Legacy API security matrix
+# API security matrix
 
-Source reviewed: Backend-code/app.py on the Phase 1 branch. This is a source-level assessment; it is not evidence that every workflow has been exercised.
+Source reviewed: current `Backend-code/app.py`. This is a source-level assessment; CI tests do not replace deployment integration testing.
 
-| Route | Method | Intended caller | Current identity / access behavior | Required remediation |
-|---|---|---|---|---|
-| /emails | GET | Admin | No authorization guard | Admin role |
-| /update_status/<email_id> | POST | Admin | No authorization guard | Admin role; validate status and specific record |
-| /reload | GET | Admin | Protected by admin bearer role; triggers Gmail/AI processing | Keep admin-only; prefer POST semantics and add audit logging |
-| /get_summary | GET | Public/client | No authentication | Public legal data only; validate section input |
-| /debug | GET | Admin/developer | Protected by admin bearer role; exposes runtime data | Remove from production or restrict to local development |
-| /api/admin/login | POST | Admin | Configured email + password hash; establishes Flask session | Add rate limiting and test session persistence in Flutter |
-| /add_authority | POST | Admin | No authorization guard | Admin role; input validation and audit log |
-| /get_authorities | GET | Admin/authority | No authorization guard | Role-based access; minimize exposed fields |
-| /register_user | POST | Public | Creates account with hashed password | Validate fields, email, and password policy |
-| /login_user | POST | Citizen | Verifies password and establishes Flask session | Return/use verified session or signed token in Flutter |
-| /verify_user | POST | Citizen/client | Username existence lookup | Remove or redesign; username enumeration |
-| /reset_password | POST | Citizen | Username alone permits password reset | Verified, expiring, single-use reset challenge |
-| /register_complaint | POST | Citizen | Falls back to caller-supplied Username header | Derive identity from verified session/token only |
-| /view_user_complaints | GET | Citizen | Trusts caller-supplied Username header | Derive identity from verified session/token only |
-| /login_authority | POST | Authority | Verifies password and establishes Flask session | Return/use verified session or signed token in Flutter |
-| /view_authority_complaints | GET | Authority | Trusts caller-supplied Authority-Name header | Derive authority ID from verified session/token |
-| /update_authority_complaint_status | PUT | Authority | Accepts authority name; selects first matching processed email | Require authority role; target complaint ID; ownership check |
-| /ask | POST | Public/client | No authentication; AI question endpoint | Rate limit, input limits, safe error handling and legal-source citations |
-| /complaints | GET | Authority | Returns reports owned by the authenticated authority ID | Authority role and owner filter |
-| /complaints/<id> | GET | Authority | Returns report only when owned by authenticated authority | Authority role and owner filter |
-| /complaints | POST | Authority | Accepts base64 image and stores it under an opaque private key | Authority role; strict base64, size and image-signature validation |
-| /complaints/<id>/evidence | GET | Authority | Serves private evidence only for a report owned by the authenticated authority | Authority role; private file key validation and no-store response |
+| Route | Method | Intended caller | Current identity / access behavior |
+|---|---|---|---|
+| `/api/admin/login` | POST | Admin | Verifies configured admin email/password hash and returns an expiring admin bearer token. |
+| `/login_user` | POST | Citizen | Verifies password and returns a citizen bearer token with account ID and token version. |
+| `/login_authority` | POST | Authority | Verifies a unique authority name/password and returns an authority bearer token with account ID and token version. |
+| `/register_user` | POST | Public | Creates a citizen account with a password hash. Email verification at signup remains outstanding. |
+| `/password-reset/request` | POST | Public | Non-enumerating response; sends a short-lived one-time code to the registered email when eligible. |
+| `/password-reset/confirm` | POST | Public | Requires username, reset code, and a new password; successful reset increments token version. |
+| `/verify_user` | POST | Legacy | Disabled with HTTP 410. |
+| `/reset_password` | POST | Legacy | Disabled with HTTP 410. |
+| `/register_complaint` | POST | Citizen | Requires citizen bearer role; derives user identity from token subject and forces initial status to pending. |
+| `/view_user_complaints` | GET | Citizen | Requires citizen bearer role; query is scoped to the authenticated user. |
+| `/view_authority_complaints` | GET | Authority | Requires authority bearer role; query is scoped to the stable authority ID. |
+| `/update_authority_complaint_status` | PUT | Authority | Requires authority bearer role and a specific assigned complaint ID. |
+| `/emails` | GET | Admin | Requires admin bearer role. |
+| `/update_status/<email_id>` | POST | Admin | Requires admin bearer role; assigns a unique authority record and updates the linked citizen complaint. |
+| `/reload` | GET | Admin | Requires admin bearer role; triggers Gmail/AI processing. Prefer POST semantics and audit logging. |
+| `/debug` | GET | Admin/developer | Requires admin bearer role; should be removed from production or restricted to local development. |
+| `/add_authority` | POST | Admin | Requires admin bearer role. |
+| `/get_authorities` | GET | Admin | Requires admin bearer role. |
+| `/get_summary` | GET | Public/client | Public legal reference lookup; validate section input. |
+| `/ask` | POST | Public/client | Public AI question endpoint; rate limiting and source/citation quality remain release-gate items. |
+| `/complaints` | GET | Authority | Requires authority bearer role; returns only reports owned by that authority. |
+| `/complaints/<id>` | GET | Authority | Requires authority bearer role and report ownership. |
+| `/complaints` | POST | Authority | Requires authority bearer role; strict base64/image signature/size validation and private storage. |
+| `/complaints/<id>/evidence` | GET | Authority | Requires authority bearer role and report ownership; private file key validation and no-store response. |
+| `/admin/notifications/process` | POST | Admin | Requires admin bearer role; processes pending outbox events and optionally retries failed events. |
+| `/static/images/<filename>` | GET | None | Removed; Flask public static serving is disabled. |
 
 ## Flutter client compatibility findings
 
-- Citizen bearer tokens are stored in Flutter secure storage; citizen complaint creation/listing derive identity from the token subject. Local display values are not used for authorization.
-- Authority bearer tokens are stored in Flutter secure storage; complaint access is scoped to the authority database ID.
+- Citizen and authority bearer tokens are stored in Flutter secure storage; local display values are not used for authorization.
 - Admin bearer tokens are stored in Flutter secure storage; the backend enforces the admin role.
-- Flutter clients use shared API helpers to attach bearer tokens to protected requests.
+- Shared API clients attach bearer tokens to protected requests, including evidence image retrieval.
+- Password reset uses the registered email inbox; the registration flow still needs email verification.
 
-## Safe migration sequence
+## Security implementation references
 
-1. Add a tested server-side token/session contract with role claims and expiration.
-2. Add a shared Flutter API client that securely persists the credential and attaches it to protected requests.
-3. Migrate user, authority, and admin login flows and verify logout/expiry behavior.
-4. Add server-side decorators and resource-level ownership checks; remove identity headers as an authorization source.
-5. Add integration tests proving cross-user and cross-role requests are rejected.
-6. Replace username-only password reset, then harden evidence upload/storage and complaint resolution transactions.
+- Authentication and role enforcement: `docs/PHASE_1_1_AUTHENTICATION.md`
+- Resource ownership: `docs/PHASE_1_2_RESOURCE_OWNERSHIP.md`
+- Password recovery: `docs/PHASE_1_3_PASSWORD_RECOVERY.md`
+- Private evidence storage: `docs/PHASE_1_4_PRIVATE_EVIDENCE.md`
+- Transactional notification outbox: `docs/PHASE_1_5_NOTIFICATION_OUTBOX.md`
 
+## Remaining verification
 
-## Current security implementation notes
-
-- Citizen and authority complaint ownership is enforced by stable database IDs.
-- Password recovery uses short-lived, single-use email codes; see `docs/PHASE_1_3_PASSWORD_RECOVERY.md`.
-- Evidence uploads are stored outside Flask's public static directory and served through an authority-scoped endpoint; see `docs/PHASE_1_4_PRIVATE_EVIDENCE.md`.
-
-| /admin/notifications/process | POST | Admin | Processes pending notification outbox events; can retry failed events | Admin bearer role; rate-limit and audit operational retries |
+- Add route-level integration tests proving cross-user and cross-role denial for all protected routes.
+- Configure scheduled processing of the notification outbox and test real Gmail delivery/retry behavior.
+- Add registration email verification, operational audit logging, and deployment-specific HTTPS/CORS/backup verification.
