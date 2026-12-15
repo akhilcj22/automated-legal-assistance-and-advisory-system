@@ -6,12 +6,6 @@ import os
 from pathlib import Path
 
 
-IMAGE_TYPES = (
-    (b"\x89PNG\r\n\x1a\n", "png", "image/png"),
-    (b"\xff\xd8\xff", "jpg", "image/jpeg"),
-)
-
-
 def detect_image_type(data):
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
         return "png", "image/png"
@@ -47,8 +41,12 @@ def store_evidence_image(encoded, directory, max_bytes):
         pass
     filename = f"{uuid.uuid4().hex}.{extension}"
     destination = storage_dir / filename
-    with destination.open("xb") as image_file:
-        image_file.write(image_bytes)
+    try:
+        with destination.open("xb") as image_file:
+            image_file.write(image_bytes)
+    except Exception:
+        destination.unlink(missing_ok=True)
+        raise
     try:
         os.chmod(destination, 0o600)
     except OSError:
