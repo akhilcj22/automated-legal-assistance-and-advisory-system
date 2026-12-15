@@ -19,14 +19,14 @@ class PasswordResetHelperTests(unittest.TestCase):
 
     def test_code_is_hashed_and_verifiable(self):
         code = "042816"
-        stored_hash = hash_reset_code(code)
+        stored_hash = hash_reset_code(code, "test-secret")
         self.assertNotEqual(stored_hash, code)
-        self.assertTrue(verify_reset_code(code, stored_hash))
-        self.assertFalse(verify_reset_code("042817", stored_hash))
+        self.assertTrue(verify_reset_code(code, stored_hash, "test-secret"))
+        self.assertFalse(verify_reset_code("042817", stored_hash, "test-secret"))
 
     def test_invalid_values_do_not_verify(self):
-        self.assertFalse(verify_reset_code(None, "a" * 64))
-        self.assertFalse(verify_reset_code("123456", None))
+        self.assertFalse(verify_reset_code(None, "a" * 64, "test-secret"))
+        self.assertFalse(verify_reset_code("123456", None, "test-secret"))
 
     def test_password_policy(self):
         self.assertTrue(is_valid_new_password("correct-horse-battery"))
