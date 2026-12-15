@@ -36,6 +36,7 @@ dependencies:
   go_router: ^10.0.0  # Routing
   cupertino_icons: ^2.0.0
   shared_preferences: ^2.5.6
+  flutter_secure_storage: ^10.3.4
   socket_io_client: ^3.1.6
 
   # The following adds the Cupertino Icons font to your application.
