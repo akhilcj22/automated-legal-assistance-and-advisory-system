@@ -1352,3 +1352,64 @@ def get_complaint(id):
 def serve_image(filename):
     authority = _current_authority()
     if authority is None:
+        abort(401)
+    report = Report.query.filter_by(
+        image_url=f"/static/images/{filename}",
+        authority_id=authority.id,
+    ).first()
+    if report is None:
+        abort(404)
+    return send_from_directory('static/images', filename)
+
+@app.route('/complaints', methods=['POST'])
+@require_roles('authority')
+def create_complaint():
+    authority = _current_authority()
+    if authority is None:
+        return jsonify({"error": "Authority account no longer exists"}), 401
+    data = request.get_json(silent=True) or {}
+    try:
+        # Decode the base64 encoded image if it exists
+        image_data = data.get('image_url')
+        image_path = None
+        if image_data:
+            decoded_image = base64.b64decode(image_data)
+            # Save the image to a file
+            image_filename = f"{datetime.now().timestamp()}.png"
+            image_path = os.path.join("static/images", image_filename)
+            os.makedirs(os.path.dirname(image_path), exist_ok=True)  # Ensure directory exists
+            with open(image_path, 'wb') as img_file:
+                img_file.write(decoded_image)
+            image_url = f"/static/images/{image_filename}"  # Relative path for the image
+        else:
+            image_url = None
+
+        # Ensure time is in the correct format
+        time_obj = datetime.fromisoformat(data['time'])
+
+        # Create and save the complaint in the database
+        complaint = Report(
+            title=data['title'],
+            description=data['description'],
+            location=data['location'],
+            time=time_obj.isoformat(),  # Store as ISO format string
+            image_url=image_url,
+            authority_id=authority.id,
+        )
+        db.session.add(complaint)
+        db.session.commit()
+
+        return jsonify({
+            "message": "Complaint registered successfully!",
+            "complaint_id": complaint.id,
+            "image_url": request.host_url.rstrip('/') + image_url if image_url else None  # Full URL for the image
+        }), 201
+    except Exception as e:
+        print(f"Error while creating complaint: {e}")
+        return jsonify({"message": "Failed to register complaint."}), 400
+    
+
+# Run the Flask app
+if __name__ == '__main__':
+    port = int(os.environ.get("PORT", 8080))
+    app.run(host='0.0.0.0', port=port, debug=False)
