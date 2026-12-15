@@ -1,69 +1,43 @@
 # Phase 1 security remediation backlog
 
-This checklist is a release blocker. Do not start product or UI enhancements until every item below is implemented, reviewed, and tested. The existing Phase 1 configuration change is not a complete authorization system.
+This is the security release gate. The first five implementation slices are merged; do not begin product enhancements until the remaining verification and deployment work is complete.
 
-## Confirmed findings on current main
+## Completed implementation phases
 
-| Area | Current behavior | Required outcome |
-|---|---|---|
-| Citizen identity | `/register_complaint` falls back to the caller-controlled `Username` header; `/view_user_complaints` trusts that header directly. | Derive the user exclusively from a verified access token/session and enforce ownership in the database query. |
-| Authority identity | `/view_authority_complaints` trusts `Authority-Name`; `/update_authority_complaint_status` accepts an authority name in the request body. | Derive authority identity from verified credentials; authorize assignment and status changes against the specific complaint ID. |
-| Admin access | `/emails`, `/update_status/<email_id>`, `/reload`, `/add_authority`, and `/get_authorities` have no server-side admin guard. | Require an authenticated admin role on every admin operation. |
-| Password recovery | `/verify_user` reveals whether a username exists; `/reset_password` changes a password using only a username and new password. | Replace with an opaque, single-use, short-lived challenge delivered to a verified contact method; rate-limit and avoid account enumeration. |
-| Evidence | `/complaints` lists all reports; `/complaints/<id>` exposes report details; `/static/images/<filename>` serves uploaded evidence publicly. | Enforce ownership/role access for metadata and evidence; store files outside the public web root and serve only after authorization. |
-| Upload validation | Base64 image input is decoded without strict base64 validation, content signature/MIME checks, decoded-size enforcement, or generated safe extension. | Validate encoded and decoded size, allowlisted formats, file signatures, and safe generated names; reject malformed content. |
-| Complaint resolution | Authority status update selects the first processed email assigned to a supplied authority name, then matches a citizen complaint by sender. | Require a complaint identifier, verify assignment, update only that record, and commit the state transition atomically. |
-| Session lifecycle | Login routes set Flask session values, but Flutter clients persist local identity strings/booleans and do not maintain an authenticated cookie or bearer-token contract. | Define a documented API token/session contract; migrate all citizen, authority, and admin requests, logout, expiry, and unauthorized handling together. |
-| Operational endpoints | `/debug` exposes operational data; `/reload` can trigger Gmail/AI/database processing without an access guard. | Remove debug exposure and restrict operational tasks to authorized administrators with audit logging. |
+- [x] **Phase 1.1 — Authentication:** signed expiring bearer tokens for admin, citizen, and authority; secure token storage in Flutter; logout clearing; role guards; legacy username-only reset disabled.
+- [x] **Phase 1.2 — Resource ownership:** citizen complaints scoped to the authenticated account; authority queue and evidence reports scoped to stable authority IDs; exact complaint linkage; ambiguous authority names rejected.
+- [x] **Phase 1.3 — Password recovery:** non-enumerating email code flow; keyed code hashes; 10-minute expiry; single-use; attempt and request limits; token version invalidation.
+- [x] **Phase 1.4 — Evidence security:** strict base64 and image-signature validation; decoded size limit; generated names; private storage; authenticated owner-only evidence retrieval; public Flask static serving disabled.
+- [x] **Phase 1.5 — Workflow integrity:** complaint status and outbox event committed atomically; idempotent notification event keys; retryable delivery outside the complaint transaction; admin retry endpoint.
 
-## Implementation sequence
+## Remaining release-gate work
 
-### 1. Authentication contract and client migration
-- [ ] Introduce signed, expiring access tokens (or a verified cookie-session mechanism supported by every Flutter client).
-- [ ] Return identity and role from login; never accept identity from caller-controlled headers or body fields.
-- [ ] Add shared authenticated HTTP handling in citizen and admin apps.
-- [ ] Persist tokens using secure storage, not plain preferences; implement logout and expiry handling.
-- [ ] Add tests for missing, malformed, expired, and wrong-role credentials.
+### Identity and authentication verification
+- [ ] Add email verification during citizen registration; the password reset flow proves access to the registered inbox but registration does not currently verify ownership.
+- [ ] Add route-level integration tests for every protected admin, citizen, authority, and evidence endpoint, including cross-user and cross-role denial.
+- [ ] Add an explicit expired-token test and verify 401 handling/re-login UX in all Flutter clients.
+- [ ] Add admin authentication rate limiting and audit logs for sensitive operations.
 
-### 2. Server-side authorization and ownership
-- [ ] Add role guards for admin, citizen, and authority routes.
-- [ ] Scope citizen complaint reads and writes to the authenticated user.
-- [ ] Scope authority reads and updates to the authenticated authority and assigned complaint.
-- [ ] Protect authority management and all processed-email operations as admin-only.
-- [ ] Remove or restrict `/debug`; protect `/reload` and operational actions.
-- [ ] Add cross-role and cross-user negative tests for every protected route.
+### Password recovery and notifications
+- [ ] Run an end-to-end password reset test against the configured Gmail account, including delivery failure and resend limits.
+- [ ] Configure a scheduled/monitored caller for `POST /admin/notifications/process` so pending outbox events are retried even when no authority status update occurs.
+- [ ] Test notification retries, stale processing leases, manual failed-event retry, and provider-accepted/email-commit crash recovery.
+- [ ] Review legacy resolved complaints before manually creating notifications; old rows are intentionally not re-enqueued automatically.
 
-### 3. Password recovery
-- [ ] Add a verified email/OTP challenge flow with cryptographically random tokens.
-- [ ] Store only a hash of the reset token, with expiry and single-use semantics.
-- [ ] Rate-limit verification and reset attempts; return non-enumerating responses.
-- [ ] Remove the username-only reset endpoint and old username-existence UI.
-- [ ] Test replay, expiry, invalid token, enumeration, and successful reset.
+### Evidence and data verification
+- [ ] Manually verify legacy evidence migration on a copy of the real deployment database and confirm old public image URLs return 404.
+- [ ] Verify the reverse proxy/web server does not expose legacy static image directories or the private evidence directory.
+- [ ] Confirm private directory ownership, permissions, backups, retention, and restore behavior.
+- [ ] Perform end-to-end upload/retrieval tests with valid and invalid image files on target mobile devices.
 
-### 4. Evidence and upload security
-- [ ] Validate JSON shape, strict base64, decoded byte count, MIME allowlist, and file signature.
-- [ ] Generate opaque filenames and store files outside the public static directory.
-- [ ] Add authenticated evidence download with owner/role checks.
-- [ ] Remove public static serving of evidence and unrestricted report listing.
-- [ ] Test malformed, oversized, mismatched, unauthorized, and valid uploads.
-
-### 5. Complaint workflow integrity
-- [ ] Use a complaint ID for authority status updates.
-- [ ] Verify that the authenticated authority is assigned to that exact complaint.
-- [ ] Update processed/resolved/citizen complaint records in one database transaction.
-- [ ] Make notification delivery idempotent and move external email sending outside the transaction.
-- [ ] Test duplicate requests, invalid transitions, unrelated same-sender complaints, and notification retries.
-
-### 6. Verification and release gate
-- [ ] Add isolated backend tests that do not initialize Gmail, transformer models, or external APIs at import time.
-- [ ] Add route-level tests for all roles and sensitive resources.
-- [ ] Run backend CI and both Flutter analyze/test jobs.
-- [ ] Perform manual integration testing with real token expiry, logout, and role-isolation cases.
-- [ ] Review deployment secrets, HTTPS, CORS origins, cookie/token settings, backups, and audit logging.
-- [ ] Do not accept real sensitive complaint/evidence data until all release-gate items pass.
+### Deployment and operational readiness
+- [ ] Configure production `FLASK_SECRET_KEY`, `GROQ_API_KEY`, `PASSWORD_RESET_SENDER`, and `NOTIFICATION_SENDER` securely.
+- [ ] Enforce HTTPS, exact CORS origins, secure cookie settings, and network restrictions.
+- [ ] Verify database backups, migrations, restore procedures, logging, monitoring, and incident response.
+- [ ] Complete manual testing of login, logout, expiry, password reset, complaint ownership, authority assignment, evidence access, and notifications.
 
 ## Current release decision
 
-**Not production-ready.** The merged configuration hardening (secret key, environment-based credentials, CORS allowlist, upload request-size cap, and debug-off) is useful but does not close the authorization, password-reset, evidence-access, or workflow-integrity vulnerabilities above.
+**Not production-ready yet.** Security code phases 1.1–1.5 are implemented and CI-tested, but email delivery, deployment-specific file migration, end-to-end authorization, monitoring, and release verification still require manual validation.
 
-No product enhancements should be started until the release gate is complete.
+No product enhancements should be started until the remaining release-gate items are closed.
