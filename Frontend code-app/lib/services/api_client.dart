@@ -15,6 +15,10 @@ class ApiClient {
 
   static Future<void> clearToken() => _storage.delete(key: _tokenKey);
 
+  static Future<String?> readToken() => _storage.read(key: _tokenKey);
+
+  static Future<Map<String, String>> authHeaders() => _headers();
+
   static Future<Map<String, String>> _headers({bool authenticated = true}) async {
     final headers = <String, String>{'Content-Type': 'application/json'};
     if (authenticated) {
