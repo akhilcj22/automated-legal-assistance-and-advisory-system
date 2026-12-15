@@ -7,6 +7,7 @@ import sqlite3
 import unicodedata
 import os
 import re
+from email.utils import parseaddr
 from pathlib import Path
 from sqlite3 import IntegrityError
 import numpy as np
@@ -1303,7 +1304,7 @@ def update_authority_complaint_status():
             NotificationOutbox,
             event_key,
             complaint_id=processed_email.id,
-            recipient_email=processed_email.sender,
+            recipient_email=(parseaddr(processed_email.sender)[1] or processed_email.sender),
             subject="Status Update Notification - ALAAS",
             body=body,
             status="pending",
