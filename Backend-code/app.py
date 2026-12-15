@@ -790,8 +790,12 @@ def login_user():
 
 @app.route('/password-reset/request', methods=['POST'])
 def request_password_reset():
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        data = {}
     username = data.get("username")
+    if not isinstance(username, str) or len(username) > 50:
+        username = None
     now = datetime.utcnow()
     ip_hash = hashlib.sha256((request.remote_addr or "unknown").encode("utf-8")).hexdigest()
     generic_response = {
@@ -854,7 +858,9 @@ def request_password_reset():
 
 @app.route('/password-reset/confirm', methods=['POST'])
 def confirm_password_reset():
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        data = {}
     username = data.get("username")
     reset_code = data.get("code")
     new_password = data.get("new_password")
