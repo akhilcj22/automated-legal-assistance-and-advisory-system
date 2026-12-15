@@ -186,10 +186,11 @@ with app.app_context():
         legacy_name = Path(report.image_url).name
         legacy_path = next(
             (directory / legacy_name for directory in LEGACY_IMAGE_DIRS
-             if (directory / legacy_name).is_file()),
+             if (directory / legacy_name).is_file()
+             and not (directory / legacy_name).is_symlink()),
             None,
         )
-        if legacy_path is None:
+        if legacy_path is None or legacy_path.stat().st_size > MAX_EVIDENCE_BYTES:
             report.image_url = None
             continue
         try:
@@ -198,7 +199,12 @@ with app.app_context():
             report.image_url = None
             continue
         private_name = f"{uuid.uuid4().hex}.{extension}"
-        shutil.move(str(legacy_path), str(PRIVATE_EVIDENCE_DIR / private_name))
+        private_path = PRIVATE_EVIDENCE_DIR / private_name
+        shutil.move(str(legacy_path), str(private_path))
+        try:
+            os.chmod(private_path, 0o600)
+        except OSError:
+            pass
         report.image_url = private_name
     db.session.commit()
 
