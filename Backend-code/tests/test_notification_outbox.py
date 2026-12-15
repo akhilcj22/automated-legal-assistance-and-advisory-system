@@ -16,7 +16,7 @@ from notification_outbox import (
 Base = declarative_base()
 
 
-class TestOutboxEvent(Base):
+class OutboxEventRecord(Base):
     __tablename__ = "test_outbox_events"
     id = Column(Integer, primary_key=True)
     event_key = Column(String(512), unique=True, nullable=False)
