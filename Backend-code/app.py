@@ -826,7 +826,7 @@ def request_password_reset():
             ).update({"used_at": now}, synchronize_session=False)
             reset_code = generate_reset_code()
             challenge.user_id = user.id
-            challenge.token_hash = hash_reset_code(reset_code)
+            challenge.token_hash = hash_reset_code(reset_code, app.secret_key)
             challenge.expires_at = now + timedelta(minutes=10)
 
     db.session.add(challenge)
@@ -880,7 +880,7 @@ def confirm_password_reset():
     if challenge is None or challenge.attempts >= 5:
         return jsonify({"error": "Invalid or expired reset code."}), 400
 
-    if not verify_reset_code(reset_code.strip(), challenge.token_hash):
+    if not verify_reset_code(reset_code.strip(), challenge.token_hash, app.secret_key):
         challenge.attempts += 1
         db.session.commit()
         return jsonify({"error": "Invalid or expired reset code."}), 400
