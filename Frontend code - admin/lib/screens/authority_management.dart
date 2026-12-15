@@ -1,6 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
+import '../services/api_client.dart';
 
 class AuthorityManagementPage extends StatefulWidget {
   @override
@@ -22,7 +22,7 @@ class _AuthorityManagementPageState extends State<AuthorityManagementPage> {
 
   // Fetch authorities from the backend
   Future<void> fetchAuthorities() async {
-    final response = await http.get(Uri.parse('http://localhost:5000/get_authorities'));
+    final response = await AdminApiClient.get('/get_authorities');
 
     if (response.statusCode == 200) {
       setState(() {
@@ -42,15 +42,14 @@ class _AuthorityManagementPageState extends State<AuthorityManagementPage> {
         passwordController.text.isEmpty ||
         stateController.text.isEmpty) return;
 
-    final response = await http.post(
-      Uri.parse('http://192.168.220.247:8080/add_authority'),
-      headers: {"Content-Type": "application/json"},
-      body: json.encode({
-        "password": passwordController.text,
-        "name": nameController.text,
-        "email": emailController.text,
-        "state": stateController.text
-      }),
+    final response = await AdminApiClient.post(
+      '/add_authority',
+      body: {
+        'password': passwordController.text,
+        'name': nameController.text,
+        'email': emailController.text,
+        'state': stateController.text,
+      },
     );
 
     if (response.statusCode == 201) {
