@@ -1,9 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
-import 'package:shared_preferences/shared_preferences.dart';
-import 'dart:convert';
 
 import 'user_navbar.dart';
+import '../services/api_client.dart';
 
 class RegisterComplaint extends StatefulWidget {
   const RegisterComplaint({super.key});
@@ -15,21 +13,6 @@ class RegisterComplaint extends StatefulWidget {
 class _RegisterComplaintState extends State<RegisterComplaint> {
   final TextEditingController subjectController = TextEditingController();
   final TextEditingController descriptionController = TextEditingController();
-  String? loggedInUsername;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadUsername();
-  }
-
-  Future<void> _loadUsername() async {
-    SharedPreferences prefs = await SharedPreferences.getInstance();
-    setState(() {
-      loggedInUsername = prefs.getString('username');
-    });
-  }
-
   Future<void> _submitComplaint() async {
     if (
         subjectController.text.isEmpty ||
@@ -40,27 +23,13 @@ class _RegisterComplaintState extends State<RegisterComplaint> {
       return;
     }
 
-    if (loggedInUsername == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('User not logged in. Please log in again.')),
-      );
-      return;
-    }
-
     final Map<String, String> data = {
       "subject": subjectController.text,
       "description": descriptionController.text,
       "status": "pending"
     };
 
-    final response = await http.post(
-      Uri.parse('http://localhost:5000/register_complaint'),
-      headers: {
-        "Content-Type": "application/json",
-        "Username": loggedInUsername!,  // Send username in headers
-      },
-      body: jsonEncode(data),
-    );
+    final response = await ApiClient.post('/register_complaint', body: data);
 
     if (response.statusCode == 200) {
       ScaffoldMessenger.of(context).showSnackBar(

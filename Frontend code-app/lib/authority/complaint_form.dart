@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
-import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
+import '../services/api_client.dart';
 
 class AuthorityComplaintsPage extends StatefulWidget {
   @override
@@ -19,20 +18,7 @@ class _AuthorityComplaintsPageState extends State<AuthorityComplaintsPage> {
   }
 
   Future<void> fetchAuthorityComplaints() async {
-  SharedPreferences prefs = await SharedPreferences.getInstance();
-  String? authorityName = prefs.getString('authority_name');
-
-  if (authorityName == null) {
-    return;
-  }
-
-  final response = await http.get(
-    Uri.parse('http://localhost:5000/view_authority_complaints'),
-    headers: {
-      'Content-Type': 'application/json',
-      'Authority-Name': authorityName,
-    },
-  );
+  final response = await ApiClient.get('/view_authority_complaints');
 
   print('Response Body: ${response.body}'); // Debugging line
 
@@ -58,14 +44,10 @@ class _AuthorityComplaintsPageState extends State<AuthorityComplaintsPage> {
   }
 }
 
-  Future<void> updateStatus(String newStatus, String authorityName, int complaintId) async {
-    final response = await http.put(
-      Uri.parse('http://localhost:5000/update_authority_complaint_status'),
-      headers: {'Content-Type': 'application/json'},
-      body: json.encode({
-        'status': newStatus,
-        'authority_name': authorityName,  // Send the authority's name to the backend
-      }),
+  Future<void> updateStatus(String newStatus, String complaintId) async {
+    final response = await ApiClient.put(
+      '/update_authority_complaint_status',
+      body: {'status': newStatus, 'complaint_id': complaintId.toString()},
     );
 
     if (response.statusCode == 200) {
@@ -100,9 +82,12 @@ class _AuthorityComplaintsPageState extends State<AuthorityComplaintsPage> {
     );
   }
 
-  Widget _statusDropdown(String currentStatus, int complaintId) {
+  Widget _statusDropdown(String currentStatus, String complaintId) {
     // Ensure 'currentStatus' is always in lowercase or consistent case.
-    String dropdownValue = currentStatus.toLowerCase();
+    final normalizedStatus = currentStatus.toLowerCase();
+    final dropdownValue = <String>['forwarded', 'resolved'].contains(normalizedStatus)
+        ? normalizedStatus
+        : null;
 
     return DropdownButton<String>(
       value: dropdownValue,
@@ -115,12 +100,7 @@ class _AuthorityComplaintsPageState extends State<AuthorityComplaintsPage> {
       }).toList(),
       onChanged: (String? newValue) async {
         if (newValue != null && newValue != dropdownValue) {
-          SharedPreferences prefs = await SharedPreferences.getInstance();
-          String? authorityName = prefs.getString('authority_name');
-          
-          if (authorityName != null) {
-            updateStatus(newValue, authorityName, complaintId);
-          }
+          updateStatus(newValue, complaintId);
         }
       },
     );
@@ -148,7 +128,7 @@ class _AuthorityComplaintsPageState extends State<AuthorityComplaintsPage> {
                       matches = [matches.toString()];
                     }
 
-                    final complaintId = int.tryParse(complaint['id'].toString()) ?? 0;
+                    final complaintId = complaint['id'].toString();
 
                     return Card(
                       margin: EdgeInsets.all(10),

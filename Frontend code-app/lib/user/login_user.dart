@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
 
 import 'ForgotPassword_user.dart';
+import '../services/api_client.dart';
 
 class UserLoginScreen extends StatefulWidget {
   const UserLoginScreen({super.key});
@@ -28,13 +28,13 @@ class _UserLoginScreenState extends State<UserLoginScreen> {
     _errorMessage = null;
   });
 
-  final response = await http.post(
-    Uri.parse('http://localhost:5000/login_user'),
-    headers: {'Content-Type': 'application/json'},
-    body: json.encode({
+  final response = await ApiClient.post(
+    '/login_user',
+    authenticated: false,
+    body: {
       'username': _emailController.text.trim(),
       'password': _passwordController.text.trim(),
-    }),
+    },
   );
 
   setState(() {
@@ -44,16 +44,15 @@ class _UserLoginScreenState extends State<UserLoginScreen> {
   if (response.statusCode == 200) {
     final data = jsonDecode(response.body);
     
-    // Ensure username is stored even if not returned by backend
-    final loggedInUsername = data['username'] ?? _emailController.text.trim();
-
-    SharedPreferences prefs = await SharedPreferences.getInstance();
-    String? savedUsername = prefs.getString('username');
-
-    if (savedUsername == null || savedUsername != loggedInUsername) {
-      await prefs.setString('username', loggedInUsername); // Save only if new or different
-      print("Username saved locally: $loggedInUsername");
+    final token = data['access_token'] as String?;
+    if (token == null || token.isEmpty) {
+      setState(() => _errorMessage = 'The server did not return a valid login token.');
+      return;
     }
+    await ApiClient.saveToken(token);
+    final loggedInUsername = data['username'] as String? ?? _emailController.text.trim();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('username', loggedInUsername); // Display only; never used as identity.
 
     Navigator.pushReplacementNamed(context, '/user/dashboard');
   } else {

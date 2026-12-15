@@ -8,7 +8,7 @@ from pathlib import Path
 from sqlite3 import IntegrityError
 import numpy as np
 import pandas as pd
-from flask import Flask, json, render_template, request, jsonify, session
+from flask import Flask, json, render_template, request, jsonify, session, g
 from flask_cors import CORS
 from flask_bcrypt import Bcrypt
 from flask_sqlalchemy import SQLAlchemy
@@ -28,6 +28,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy import create_engine, text
 from flask import send_from_directory
 from werkzeug.security import generate_password_hash, check_password_hash
+from auth import issue_access_token, require_roles
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
 app = Flask(__name__)
@@ -35,6 +36,7 @@ secret_key = os.getenv("FLASK_SECRET_KEY")
 if not secret_key:
     raise RuntimeError("FLASK_SECRET_KEY must be configured before starting the backend")
 app.secret_key = secret_key
+app.config["ACCESS_TOKEN_TTL_SECONDS"] = int(os.getenv("ACCESS_TOKEN_TTL_SECONDS", "3600"))
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SECURE"] = os.getenv("SESSION_COOKIE_SECURE", "true").lower() == "true"
 app.config["SESSION_COOKIE_SAMESITE"] = os.getenv("SESSION_COOKIE_SAMESITE", "Lax")
@@ -487,6 +489,7 @@ def get_summary_for_section(section):
 # ----------------------------
 
 @app.route('/emails', methods=['GET'])
+@require_roles('admin')
 def get_emails():
     """Fetch processed emails from the database, sorted by date (newest first)."""
     # Fetch the remaining processed emails (those not resolved)
@@ -507,6 +510,7 @@ def get_emails():
 
 
 @app.route('/update_status/<email_id>', methods=['POST'])
+@require_roles('admin')
 def update_email_status(email_id):
     """Update the status of an email"""
     email = db.session.get(ProcessedEmail, email_id)
@@ -542,6 +546,7 @@ def update_email_status(email_id):
 
 
 @app.route('/reload', methods=['GET'])
+@require_roles('admin')
 def reload_emails():
     """Reload emails from both Gmail and SQLite database, then store in the database."""
     email_count_gmail = process_unread_emails()
@@ -562,6 +567,7 @@ def get_summary():
     return jsonify({"summary": get_summary_for_section(section)})
 
 @app.route('/debug', methods=['GET'])
+@require_roles('admin')
 def debug_info():
     """Returns debugging info about emails and database."""
     return jsonify({
@@ -586,14 +592,21 @@ def login_admin():
 
     email = data.get("email", "") if isinstance(data, dict) else ""
     password = data.get("password", "") if isinstance(data, dict) else ""
-    if email == admin_email and check_password_hash(admin_password_hash, password):
-        session["admin_email"] = admin_email
-        return jsonify({"message": "Login successful!"}), 200
+    if isinstance(email, str) and isinstance(password, str) and email == admin_email and check_password_hash(admin_password_hash, password):
+        token = issue_access_token(subject=admin_email, role="admin", email=admin_email)
+        return jsonify({
+            "message": "Login successful!",
+            "access_token": token,
+            "token_type": "Bearer",
+            "expires_in": app.config["ACCESS_TOKEN_TTL_SECONDS"],
+            "role": "admin",
+        }), 200
 
     return jsonify({"message": "Invalid credentials"}), 401
 
 # Add a new authority
 @app.route('/add_authority', methods=['POST'])
+@require_roles('admin')
 def add_authority():
     data = request.json
 
@@ -624,6 +637,7 @@ def add_authority():
         return jsonify({"error": f"An error occurred: {str(e)}"}), 500
     
 @app.route('/get_authorities', methods=['GET'])
+@require_roles('admin')
 def get_authorities():
     authorities = Authority.query.all()
     return jsonify([
@@ -681,46 +695,36 @@ def login_user():
     if not user or not user.check_password(password):
         return jsonify({'error': 'Invalid username or password'}), 401
 
-    # Save session
-    session['username'] = username
-
-    return jsonify({'message': 'Login successful', 'username': username}), 200
+    token = issue_access_token(subject=user.id, role="citizen", username=user.username)
+    return jsonify({
+        'message': 'Login successful',
+        'username': user.username,
+        'access_token': token,
+        'token_type': 'Bearer',
+        'expires_in': app.config["ACCESS_TOKEN_TTL_SECONDS"],
+        'role': 'citizen',
+    }), 200
 
 
 @app.route('/verify_user', methods=['POST'])
 def verify_user():
-    data = request.get_json()
-    username = data.get('username')
-
-    user = User.query.filter_by(username=username).first()
-    if user:
-        return jsonify({'message': 'User verified'}), 200
-    else:
-        return jsonify({'error': 'User not found'}), 404
+    return jsonify({"error": "Password recovery is temporarily unavailable while secure verification is implemented."}), 410
 
 @app.route('/reset_password', methods=['POST'])
 def reset_password():
-    data = request.get_json()
-    username = data.get('username')
-    new_password = data.get('new_password')
-
-    user = User.query.filter_by(username=username).first()
-    if user:
-        user.set_password(new_password)  # Hash new password before saving
-        db.session.commit()
-        return jsonify({'message': 'Password reset successfully'}), 200
-    else:
-        return jsonify({'error': 'User not found'}), 404
+    return jsonify({"error": "Password recovery is temporarily unavailable while secure verification is implemented."}), 410
     
 @app.route('/register_complaint', methods=['POST'])
+@require_roles('citizen')
 def register_complaint():
     data = request.json
     subject = data.get("subject")
     description = data.get("description")
-    status = data.get("status", "pending")
+    # Citizens cannot choose or escalate complaint workflow status.
+    status = "pending"
 
-    # Get username from session or request header
-    from_user = session.get('username') or request.headers.get("Username")
+    # Identity comes only from the verified bearer token.
+    from_user = g.current_principal["username"]
 
     if not from_user:
         return jsonify({"message": "User not logged in"}), 401  # Unauthorized
@@ -748,12 +752,10 @@ def register_complaint():
         return jsonify({"error": str(e)}), 500
     
 @app.route('/view_user_complaints', methods=['GET'])
+@require_roles('citizen')
 def view_user_complaints():
-    # Get logged-in username from request headers
-    logged_in_user = request.headers.get('Username')
-
-    if not logged_in_user:
-        return jsonify({"message": "User not logged in"}), 401  # Unauthorized
+    # Identity comes only from the verified bearer token.
+    logged_in_user = g.current_principal["username"]
 
     # Filter complaints for the logged-in user
     complaints = UserComplaint.query.filter_by(from_user=logged_in_user).all()
@@ -782,25 +784,28 @@ def login_authority():
 
     authority = Authority.query.filter_by(name=name).first()
     if authority and authority.check_password(password):
-        session['authority_name'] = authority.name
-        session['authority_id'] = authority.id  # Store in session
-
-        return jsonify({'message': 'Login successful', 'authority_name': authority.name}), 200
+        token = issue_access_token(subject=authority.id, role="authority", authority_name=authority.name)
+        return jsonify({
+            'message': 'Login successful',
+            'authority_name': authority.name,
+            'authority_id': authority.id,
+            'access_token': token,
+            'token_type': 'Bearer',
+            'expires_in': app.config["ACCESS_TOKEN_TTL_SECONDS"],
+            'role': 'authority',
+        }), 200
 
     return jsonify({'message': 'Invalid credentials'}), 401
 
 
 
 @app.route('/view_authority_complaints', methods=['GET'])
+@require_roles('authority')
 def view_authority_complaints():
-    # Get logged-in authority's name from request headers
-    authority_name = request.headers.get('Authority-Name')
-
-    if not authority_name:
-        return jsonify({"message": "Authority not logged in"}), 401  # Unauthorized
-
-        # Fetch complaints for the authority
-    complaints = ProcessedEmail.query.filter_by(authority_name=authority_name).all()
+    authority = db.session.get(Authority, int(g.current_principal["sub"]))
+    if authority is None:
+        return jsonify({"error": "Authority account no longer exists"}), 401
+    complaints = ProcessedEmail.query.filter_by(authority_name=authority.name).all()
 
     if not complaints:
         return jsonify({"message": "No complaints found"}), 200
@@ -848,16 +853,26 @@ def send_email(email,sub,date):
 
 
 @app.route('/update_authority_complaint_status', methods=['PUT'])
+@require_roles('authority')
 def update_authority_complaint_status():
-    data = request.get_json()
-    new_status = data.get('status')
-    authority_name = data.get('authority_name')
-
-    if not new_status or not authority_name:
-        return jsonify({'error': 'Missing required fields'}), 400
-
-    # Fetch the ProcessedEmail based on the authority's name
-    processed_email = ProcessedEmail.query.filter_by(authority_name=authority_name).first()
+    data = request.get_json(silent=True) or {}
+    requested_status = str(data.get('status', '')).strip().lower()
+    status_map = {
+        "forwarded": "forwarded",
+        "resolved": "resolved",
+        "rejected": "rejected",
+        "in progress": "in progress",
+    }
+    new_status = status_map.get(requested_status)
+    complaint_id = data.get('complaint_id')
+    authority = db.session.get(Authority, int(g.current_principal["sub"]))
+    if authority is None:
+        return jsonify({"error": "Authority account no longer exists"}), 401
+    if new_status is None or not complaint_id:
+        return jsonify({'error': 'A valid status and complaint_id are required'}), 400
+    processed_email = ProcessedEmail.query.filter_by(
+        id=str(complaint_id), authority_name=authority.name
+    ).first()
 
     if not processed_email:
         return jsonify({'error': 'Processed email not found'}), 404
@@ -872,7 +887,12 @@ def update_authority_complaint_status():
         # Update UserComplaint status
         user_complaint.status = new_status
 
-    # Move the complaint to the ResolvedComplaint table
+    # Keep non-terminal status changes in the active queue.
+    if new_status not in {"resolved", "rejected"}:
+        db.session.commit()
+        return jsonify({'message': 'Complaint status updated.'}), 200
+
+    # Move terminal states to the resolved table.
     resolved_complaint = ResolvedComplaint(
         id=processed_email.id,
         sender=processed_email.sender,
@@ -1078,6 +1098,7 @@ def ask():
 # ✅ EVIDENCE COLLECTION ROUTES
 # -------------------------------
 @app.route('/complaints', methods=['GET'])
+@require_roles('authority')
 def get_complaints():
     complaints = Report.query.all()
     return jsonify([{
@@ -1090,6 +1111,7 @@ def get_complaints():
     } for c in complaints])
 
 @app.route('/complaints/<int:id>', methods=['GET'])
+@require_roles('authority')
 def get_complaint(id):
     complaint = Report.query.get_or_404(id)
     image_url = request.host_url.rstrip('/') + complaint.image_url if complaint.image_url else None
@@ -1103,10 +1125,12 @@ def get_complaint(id):
     })
 
 @app.route('/static/images/<path:filename>')
+@require_roles('authority')
 def serve_image(filename):
     return send_from_directory('static/images', filename)
 
 @app.route('/complaints', methods=['POST'])
+@require_roles('authority')
 def create_complaint():
     data = request.json
     try:

@@ -1,9 +1,8 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
 import 'dart:convert';
 import 'package:go_router/go_router.dart';
-import 'package:shared_preferences/shared_preferences.dart'; // ✅ Added SharedPreferences
+import '../services/api_client.dart';
 
 class LoginScreen extends StatefulWidget {
   @override
@@ -22,21 +21,25 @@ class _LoginScreenState extends State<LoginScreen> {
       errorMessage = null;
     });
 
-    final response = await http.post(
-      Uri.parse('http://localhost:5000/api/admin/login'),
-      headers: {"Content-Type": "application/json"},
-      body: jsonEncode({
-        "email": emailController.text,
-        "password": passwordController.text,
-      }),
+    final response = await AdminApiClient.post(
+      '/api/admin/login',
+      authenticated: false,
+      body: {
+        'email': emailController.text.trim(),
+        'password': passwordController.text,
+      },
     );
 
     final responseData = jsonDecode(response.body);
 
     if (response.statusCode == 200) {
-      SharedPreferences prefs = await SharedPreferences.getInstance();
-      await prefs.setBool('isLoggedIn', true);  // ✅ Save login state
-      context.go('/dashboard');  // ✅ Navigate to dashboard
+      final token = responseData['access_token'] as String?;
+      if (token == null || token.isEmpty) {
+        setState(() => errorMessage = 'The server did not return a valid login token.');
+      } else {
+        await AdminApiClient.saveToken(token);
+        context.go('/dashboard');
+      }
     } else {
       setState(() {
         errorMessage = responseData["message"] ?? "Login failed";

@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
+import '../services/api_client.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:image_picker/image_picker.dart';
@@ -86,16 +86,15 @@ class _ComplaintFormPageState extends State<ComplaintFormPage> {
     // Get current time in ISO8601 format
     final isoDateTime = _currentTime.toIso8601String();
 
-    final response = await http.post(
-      Uri.parse('http://localhost:5000/complaints'),
-      headers: {'Content-Type': 'application/json'},
-      body: json.encode({
+    final response = await ApiClient.post(
+      '/complaints',
+      body: {
         'title': _titleController.text,
         'description': _descriptionController.text,
         'location': _location,
-        'time': isoDateTime, // Send the time in ISO8601 format
+        'time': isoDateTime,
         'image_url': imageBase64,
-      }),
+      },
     );
 
     if (response.statusCode == 201) {
@@ -157,8 +156,7 @@ class ComplaintDetailsPage extends StatelessWidget {
   const ComplaintDetailsPage({super.key, required this.complaintId});
 
   Future<Map<String, dynamic>> fetchComplaintDetails() async {
-    final response = await http
-        .get(Uri.parse('http://localhost:5000/complaints/$complaintId'));
+    final response = await ApiClient.get('/complaints/$complaintId');
     if (response.statusCode == 200) {
       return json.decode(response.body);
     } else {
@@ -195,11 +193,22 @@ class ComplaintDetailsPage extends StatelessWidget {
                   Text('Time: ${complaint['time']}'),
                   SizedBox(height: 16),
                   complaint['image_url'] != null
-                      ? Image.network(complaint['image_url'], height: 150,
-                          errorBuilder: (context, error, stackTrace) {
-                          return Text('Failed to load image.');
-                        })
-                      : Text('No image available'),
+                      ? FutureBuilder<String?>(
+                          future: ApiClient.readToken(),
+                          builder: (context, tokenSnapshot) {
+                            if (!tokenSnapshot.hasData) {
+                              return const CircularProgressIndicator();
+                            }
+                            return Image.network(
+                              complaint['image_url'],
+                              height: 150,
+                              headers: {'Authorization': 'Bearer ${tokenSnapshot.data}'},
+                              errorBuilder: (context, error, stackTrace) =>
+                                  const Text('Failed to load image.'),
+                            );
+                          },
+                        )
+                      : const Text('No image available'),
                 ],
               ),
             );
@@ -227,8 +236,7 @@ class _ReportListPageState extends State<ReportListPage> {
   }
 
   Future<void> fetchComplaints() async {
-    final response =
-        await http.get(Uri.parse('http://localhost:5000/complaints'));
+    final response = await ApiClient.get('/complaints');
     if (response.statusCode == 200) {
       setState(() {
         complaints = json.decode(response.body);
