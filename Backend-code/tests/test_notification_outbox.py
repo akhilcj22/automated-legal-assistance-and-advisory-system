@@ -8,11 +8,20 @@ from notification_outbox import (
     resolution_notification_body,
     retry_delay,
     retry_state,
+    resolution_event_id,
     valid_recipient,
 )
 
 
 class NotificationOutboxHelperTests(unittest.TestCase):
+    def test_resolution_event_id_is_deterministic_and_validated(self):
+        self.assertEqual(
+            resolution_event_id("123"),
+            "complaint-resolved:123",
+        )
+        with self.assertRaises(ValueError):
+            resolution_event_id("")
+
     def test_recipient_parser_accepts_email_and_display_name(self):
         self.assertEqual(valid_recipient("user@example.com"), "user@example.com")
         self.assertEqual(
