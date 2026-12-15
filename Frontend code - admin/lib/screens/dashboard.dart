@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import '../services/api_client.dart';
 
 class DashboardScreen extends StatelessWidget {
   @override
@@ -59,7 +60,10 @@ class DashboardScreen extends StatelessWidget {
 
   Widget _buildDashboardBox(BuildContext context, String title, IconData icon, Color color, String route) {
     return GestureDetector(
-      onTap: () {
+      onTap: () async {
+        if (title == "Log Out") {
+          await AdminApiClient.clearToken();
+        }
         GoRouter.of(context).go(route);
       },
       child: Container(
