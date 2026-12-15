@@ -217,9 +217,9 @@ with app.app_context():
         if legacy_directory.is_symlink() or not legacy_directory.is_dir():
             continue
         for legacy_file in legacy_directory.iterdir():
-            if (legacy_file.is_file() and not legacy_file.is_symlink()
-                    and re.fullmatch(r"\d+(?:\.\d+)?\.png", legacy_file.name)):
-                legacy_file.unlink(missing_ok=True)
+            if re.fullmatch(r"\d+(?:\.\d+)?\.png", legacy_file.name):
+                if legacy_file.is_symlink() or legacy_file.is_file():
+                    legacy_file.unlink(missing_ok=True)
     db.session.commit()
 
 
