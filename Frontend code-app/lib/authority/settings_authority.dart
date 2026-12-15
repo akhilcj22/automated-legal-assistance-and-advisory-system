@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../services/api_client.dart';
 
 class SettingsAuthority extends StatelessWidget {
   const SettingsAuthority({super.key});
@@ -23,8 +25,10 @@ class SettingsAuthority extends StatelessWidget {
           ListTile(
             leading: const Icon(Icons.exit_to_app),
             title: const Text('Log Out'),
-            onTap: () {
-              // Navigate to Home Page
+            onTap: () async {
+              await ApiClient.clearToken();
+              final prefs = await SharedPreferences.getInstance();
+              await prefs.remove('authority_name');
               Navigator.of(context).pushNamedAndRemoveUntil('/', (route) => false);
             },
           ),
