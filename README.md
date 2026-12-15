@@ -1,89 +1,99 @@
 # Automated Legal Assistance and Advisory System (ALAAS)
 
-## 📚 Project Overview
-**ALAAS** is an AI-powered web platform designed to automate and streamline the legal assistance process.  
-It filters user complaints submitted via email or app, summarizes the content, identifies relevant sections from the **Bharatiya Nyaya Sanhita (BNS)**, and forwards verified complaints to authorities.  
-The system integrates Natural Language Processing (NLP), email automation, a virtual legal assistant, and evidence management to make legal help faster, more accessible, and more efficient for both users and legal professionals.
+ALAAS is an academic prototype for AI-assisted legal information and complaint-management workflows in India. The repository contains a Flask backend, two Flutter applications (citizen/authority and admin), SQLite persistence, a BNS spreadsheet, and experimental NLP/LLM integrations.
 
----
+> **Project status:** This is a legacy prototype undergoing a baseline and security review. It is not currently certified or verified for production use, and it must not be relied on as a substitute for a qualified advocate. Do not submit real sensitive complaints or evidence until authentication, authorization, privacy, storage, and operational safeguards have been reviewed and tested.
 
-## 🎯 Objectives
-- Automate the registration, categorization, and forwarding of legal complaints.
-- Provide **real-time legal advice** through an integrated virtual assistant.
-- Match grievances to **relevant legal sections** from the BNS database.
-- Allow users to submit **evidence** (text + images) securely.
-- Enable authorities to **track and resolve complaints** easily.
+## Product goals
 
----
+- Help users understand legal information in accessible language.
+- Support complaint registration, evidence management, and status tracking.
+- Provide authority workflows for reviewing and updating complaints.
+- Explore AI-assisted summarization and retrieval of relevant legal provisions.
+- Build toward a bilingual, accessible experience, including Malayalam.
 
-## 🛠️ Technologies Used
-- **Python**, **Flask** (Backend Framework)
-- **NLP Models**:
-  - `Sentence Transformers (all-MiniLM-L6-v2)`
-  - `Groq LLaMA3-70B` for summarization and classification
-- **Databases**:
-  - **SQLite** for storing users, complaints, authorities, and reports
-- **Libraries**:
-  - `SQLAlchemy`, `Flask-CORS`, `Flask-Bcrypt`
-  - `scikit-learn`, `simplegmail`, `dotenv`, `langchain`
-- **Other Tools**:
-  - **FAISS** for semantic search
-  - **Hugging Face Embeddings** for document similarity
-  - **BeautifulSoup**, **Pandas**, **NumPy**
+AI-generated explanations must be grounded in authoritative, versioned legal sources, cite those sources, communicate uncertainty, and avoid guaranteeing legal outcomes.
 
----
+## Current application structure
 
-## 📈 Key Features
-- **Complaint Registration** via App or Email.
-- **Spam Filtering** and **Minimum Length Checks** for incoming emails.
-- **NLP-based Summarization** of complaints.
-- **Legal Section Matching** using semantic retrieval.
-- **User & Authority Login System** with secure password hashing.
-- **Admin Dashboard** to manage users, authorities, and cases.
-- **Virtual Legal Assistant** for interactive legal help.
-- **Image Proof Upload** and **Storage System**.
-- **Status Tracking and Notifications** (users notified when cases are resolved).
+| Path | Purpose |
+|---|---|
+| `Backend-code/` | Flask backend and legal-data processing |
+| `Frontend code-app/` | Citizen and authority Flutter app |
+| `Frontend code - admin/` | Admin Flutter app |
+| `Backend-code/BNS_off.xlsx` | BNS spreadsheet used by the current backend |
+| `requirements.txt` | Python backend dependencies |
+| `.github/workflows/` | GitHub Actions CI |
+| `.github/dependabot.yml` | Automated dependency update configuration |
+| `docs/` | Technical inventory and product roadmap |
 
----
+## Technology currently present
 
-## 🔥 System Modules
-- **User Module**:  
-  Register complaints, track case status, interact with chatbot.
-- **Authority Module**:  
-  Login to view, update, and resolve forwarded complaints.
-- **Admin Module**:  
-  Manage all users, authorities, complaints, and email processing.
-- **Chatbot Module**:  
-  Provide legal advice based on a pre-trained legal knowledge base.
+- Python and Flask
+- SQLite and Flask-SQLAlchemy
+- Flutter / Dart
+- Sentence Transformers, TF-IDF, FAISS and LangChain
+- Groq API integration
+- Gmail integration through Simple Gmail
 
----
+The target architecture and migration strategy are documented in [docs/PRODUCT_ROADMAP.md](docs/PRODUCT_ROADMAP.md). The observed legacy implementation is documented in [docs/CURRENT_STATE.md](docs/CURRENT_STATE.md).
 
-## 🚀 How to Run
-1. Clone the repository.
-2. Install dependencies:
-    ```bash
-    pip install -r requirements.txt
-    ```
-3. Ensure your **BNS_off.xlsx** (legal database) and **app.db** (SQLite database) are correctly placed.
-4. Run the Flask app:
-    ```bash
-    flask run
-    ```
-5. Access via `http://localhost:5000`
+## Development setup
 
----
+Use Python 3.11 as the initial CI baseline. The backend imports PyTorch and Transformers through its summarization module, so install CPU-only PyTorch before the remaining requirements:
 
-## 📈 Project Results
-- Successfully automated email complaint handling and authority assignment.
-- Achieved real-time response generation through an AI virtual assistant.
-- Provided efficient grievance redressal with **high accuracy** and **secure evidence management**.
+```bash
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+python -m pip install -r requirements.txt
+python -m pip check
+```
 
----
+The current backend reads `BNS_off.xlsx` relative to its working directory and initializes Gmail/AI integrations. Its startup and external credential setup have not yet been verified from a clean environment. In particular, the current source still contains placeholder Groq configuration and requires a secure configuration refactor before it can be considered deployable.
 
-> **Developed by**: Akhil C J, Avanthika Kakkadan, Deepika P, Hrithika Pradeep  
-> **Under the guidance of**: Ms. Divya B (Associate Professor)  
-> **Institution**: Vimal Jyothi Engineering College, Kerala, India (2025)
+The backend entry point is `Backend-code/app.py`. A reliable end-to-end run guide will be added after Phase 0 confirms all required data files, external credentials, model downloads, and startup behavior. Do not commit API keys, Gmail tokens, `.env` files, local databases, or real user evidence.
 
----
+### Flutter applications
 
----
+Citizen/authority app:
+
+```bash
+cd "Frontend code-app"
+flutter pub get
+flutter analyze
+flutter test
+```
+
+Admin app:
+
+```bash
+cd "Frontend code - admin"
+flutter pub get
+flutter analyze
+flutter test
+```
+
+## CI and dependency updates
+
+GitHub Actions checks Python dependency consistency and syntax, and runs Flutter analysis and widget tests for both apps. Dependabot checks Python, both Flutter packages, and GitHub Actions dependencies weekly.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for local verification commands and pull request expectations.
+
+## Roadmap
+
+Development is planned in gated phases:
+
+1. Baseline, reproducible setup, endpoint/client mapping, and verification.
+2. Security, authentication, authorization, privacy, and data-handling fixes.
+3. Backend modularization and database foundation.
+4. Reliable, cited, evaluated legal AI and document analysis.
+5. User-facing product experience and complaint workflow improvements.
+6. Production readiness, followed by lawyer consultation and other expansion features.
+
+See [docs/PRODUCT_ROADMAP.md](docs/PRODUCT_ROADMAP.md) and the [technical audit issue](https://github.com/akhilcj22/automated-legal-assistance-and-advisory-system/issues/1).
+
+## Original academic project
+
+Originally developed as an academic project by Akhil C J, Avanthika Kakkadan, Deepika P, and Hrithika Pradeep under the guidance of Ms. Divya B at Vimal Jyothi Engineering College, Kerala, India (2025).

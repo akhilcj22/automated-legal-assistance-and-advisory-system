@@ -1,0 +1,74 @@
+name: Flutter CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Frontend code-app/**"
+      - "Frontend code - admin/**"
+      - ".github/workflows/flutter-ci.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "Frontend code-app/**"
+      - "Frontend code - admin/**"
+      - ".github/workflows/flutter-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flutter-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  citizen-app:
+    name: Citizen app - analyze and test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Frontend code-app
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Resolve dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos
+
+      - name: Run tests
+        run: flutter test
+
+  admin-app:
+    name: Admin app - analyze and test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Frontend code - admin
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Resolve dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos
+
+      - name: Run tests
+        run: flutter test
