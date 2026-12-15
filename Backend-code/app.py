@@ -541,6 +541,12 @@ def process_messages_from_db(min_content_length=50):
             if email_id in existing_ids or email_id in resolved_ids:
                 continue
 
+            user_record = sqlalchemy_session.query(User).filter_by(username=sender).first()
+            if user_record is None:
+                print(f"Skipping complaint {email_id}: citizen account not found")
+                continue
+            notification_recipient = user_record.email
+
             email_subject = subject if subject else ""
             email_body = body if body else ""
             email_text = email_subject + " " + email_body
@@ -578,7 +584,7 @@ def process_messages_from_db(min_content_length=50):
                 new_email = ProcessedEmail(
                     id=str(email_id),
                     user_complaint_id=int(email_id),
-                    sender=sender,
+                    sender=notification_recipient,
                     subject=email_subject,
                     date=email_date,
                     summary=summary if summary else "No content",
