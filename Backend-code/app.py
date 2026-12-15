@@ -1,6 +1,8 @@
 import base64
 import hashlib
 import datetime
+import shutil
+import uuid
 import sqlite3
 import unicodedata
 import os
@@ -9,7 +11,7 @@ from pathlib import Path
 from sqlite3 import IntegrityError
 import numpy as np
 import pandas as pd
-from flask import Flask, json, render_template, request, jsonify, session, g, abort
+from flask import Flask, json, render_template, request, jsonify, session, g, abort, send_file
 from flask_cors import CORS
 from flask_bcrypt import Bcrypt
 from flask_sqlalchemy import SQLAlchemy
@@ -27,14 +29,24 @@ from dotenv import load_dotenv
 from datetime import datetime, timedelta
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy import create_engine, text, inspect
-from flask import send_from_directory
 from werkzeug.security import generate_password_hash, check_password_hash
 from auth import issue_access_token, require_roles
 from password_reset import generate_reset_code, hash_reset_code, verify_reset_code, is_valid_new_password
 from resource_access import authority_assignment_filter, citizen_complaint_filter, authority_report_filter
+from evidence_storage import detect_image_type, store_evidence_image
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
-app = Flask(__name__)
+app = Flask(__name__, static_folder=None)
+private_evidence_dir = os.getenv("PRIVATE_EVIDENCE_DIR")
+if not private_evidence_dir:
+    private_evidence_dir = str(Path(app.instance_path) / "private_evidence")
+PRIVATE_EVIDENCE_DIR = Path(private_evidence_dir).resolve()
+PRIVATE_EVIDENCE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+MAX_EVIDENCE_BYTES = int(os.getenv("MAX_EVIDENCE_BYTES", str(3 * 1024 * 1024)))
+LEGACY_IMAGE_DIRS = (
+    Path(__file__).resolve().parent / "static" / "images",
+    Path(__file__).resolve().parent.parent / "static" / "images",
+)
 secret_key = os.getenv("FLASK_SECRET_KEY")
 if not secret_key:
     raise RuntimeError("FLASK_SECRET_KEY must be configured before starting the backend")
@@ -165,6 +177,49 @@ with app.app_context():
         "CREATE INDEX IF NOT EXISTS ix_processed_email_user_complaint_id "
         "ON processed_email (user_complaint_id)"
     ))
+    db.session.commit()
+
+    # Move legacy public evidence into private storage and replace public paths
+    # with opaque storage keys. Missing or invalid legacy files are hidden.
+    for report in Report.query.filter(Report.image_url.isnot(None)).all():
+        if not report.image_url.startswith("/static/images/"):
+            continue
+        legacy_name = Path(report.image_url).name
+        legacy_path = next(
+            (directory / legacy_name for directory in LEGACY_IMAGE_DIRS
+             if (directory / legacy_name).is_file()
+             and not (directory / legacy_name).is_symlink()),
+            None,
+        )
+        if legacy_path is None:
+            report.image_url = None
+            continue
+        try:
+            if legacy_path.stat().st_size > MAX_EVIDENCE_BYTES:
+                report.image_url = None
+                continue
+            extension, _ = detect_image_type(legacy_path.read_bytes())
+        except (OSError, ValueError):
+            report.image_url = None
+            continue
+        private_name = f"{uuid.uuid4().hex}.{extension}"
+        private_path = PRIVATE_EVIDENCE_DIR / private_name
+        shutil.move(str(legacy_path), str(private_path))
+        try:
+            os.chmod(private_path, 0o600)
+        except OSError:
+            pass
+        report.image_url = private_name
+
+    # Remove only files matching the timestamp-based PNG naming convention
+    # used by the previous evidence uploader. Preserve unrelated static assets.
+    for legacy_directory in {directory.absolute() for directory in LEGACY_IMAGE_DIRS}:
+        if legacy_directory.is_symlink() or not legacy_directory.is_dir():
+            continue
+        for legacy_file in legacy_directory.iterdir():
+            if re.fullmatch(r"\d+(?:\.\d+)?\.png", legacy_file.name):
+                if legacy_file.is_symlink() or legacy_file.is_file():
+                    legacy_file.unlink(missing_ok=True)
     db.session.commit()
 
 
@@ -1327,7 +1382,7 @@ def get_complaints():
         "description": c.description,
         "location": c.location,
         "time": c.time,
-        "image_url": c.image_url
+        "image_url": f"/complaints/{c.id}/evidence" if c.image_url else None
     } for c in complaints])
 
 @app.route('/complaints/<int:id>', methods=['GET'])
@@ -1337,7 +1392,10 @@ def get_complaint(id):
     if authority is None:
         return jsonify({"error": "Authority account no longer exists"}), 401
     complaint = Report.query.filter_by(id=id, authority_id=authority.id).first_or_404()
-    image_url = request.host_url.rstrip('/') + complaint.image_url if complaint.image_url else None
+    image_url = (
+        request.host_url.rstrip('/') + f"/complaints/{complaint.id}/evidence"
+        if complaint.image_url else None
+    )
     return jsonify({
         "id": complaint.id,
         "title": complaint.title,
@@ -1347,19 +1405,38 @@ def get_complaint(id):
         "image_url": image_url
     })
 
-@app.route('/static/images/<path:filename>')
+@app.route('/complaints/<int:report_id>/evidence', methods=['GET'])
 @require_roles('authority')
-def serve_image(filename):
+def serve_report_evidence(report_id):
     authority = _current_authority()
     if authority is None:
         abort(401)
     report = Report.query.filter_by(
-        image_url=f"/static/images/{filename}",
+        id=report_id,
         authority_id=authority.id,
-    ).first()
-    if report is None:
+    ).first_or_404()
+    if not report.image_url:
         abort(404)
-    return send_from_directory('static/images', filename)
+    if not re.fullmatch(r"[0-9a-f]{32}\.(?:png|jpg|webp)", report.image_url):
+        abort(404)
+    image_path = PRIVATE_EVIDENCE_DIR / report.image_url
+    if image_path.is_symlink() or image_path.resolve().parent != PRIVATE_EVIDENCE_DIR:
+        abort(404)
+    if not image_path.is_file():
+        abort(404)
+    try:
+        _, mime_type = detect_image_type(image_path.read_bytes())
+    except ValueError:
+        abort(404)
+    response = send_file(
+        image_path,
+        mimetype=mime_type,
+        as_attachment=False,
+        download_name=image_path.name,
+    )
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 @app.route('/complaints', methods=['POST'])
 @require_roles('authority')
@@ -1367,45 +1444,61 @@ def create_complaint():
     authority = _current_authority()
     if authority is None:
         return jsonify({"error": "Authority account no longer exists"}), 401
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "Invalid complaint payload"}), 400
+
+    stored_filename = None
     try:
-        # Decode the base64 encoded image if it exists
-        image_data = data.get('image_url')
-        image_path = None
-        if image_data:
-            decoded_image = base64.b64decode(image_data)
-            # Save the image to a file
-            image_filename = f"{datetime.now().timestamp()}.png"
-            image_path = os.path.join("static/images", image_filename)
-            os.makedirs(os.path.dirname(image_path), exist_ok=True)  # Ensure directory exists
-            with open(image_path, 'wb') as img_file:
-                img_file.write(decoded_image)
-            image_url = f"/static/images/{image_filename}"  # Relative path for the image
-        else:
-            image_url = None
+        title = data.get("title")
+        description = data.get("description")
+        location = data.get("location")
+        time_value = data.get("time")
+        image_data = data.get("image_url")
 
-        # Ensure time is in the correct format
-        time_obj = datetime.fromisoformat(data['time'])
+        if not all(isinstance(value, str) and value.strip() for value in
+                   (title, description, location, time_value)):
+            return jsonify({"error": "Title, description, location, and time are required"}), 400
+        if len(title) > 100 or len(description) > 10000 or len(location) > 200:
+            return jsonify({"error": "One or more complaint fields exceed the allowed length"}), 400
+        if not isinstance(image_data, str) or not image_data:
+            return jsonify({"error": "A valid evidence image is required"}), 400
 
-        # Create and save the complaint in the database
+        time_obj = datetime.fromisoformat(time_value)
+        stored_filename = store_evidence_image(
+            image_data, PRIVATE_EVIDENCE_DIR, MAX_EVIDENCE_BYTES
+        )
+
         complaint = Report(
-            title=data['title'],
-            description=data['description'],
-            location=data['location'],
-            time=time_obj.isoformat(),  # Store as ISO format string
-            image_url=image_url,
+            title=title.strip(),
+            description=description.strip(),
+            location=location.strip(),
+            time=time_obj.isoformat(),
+            image_url=stored_filename,
             authority_id=authority.id,
         )
         db.session.add(complaint)
         db.session.commit()
 
+        image_url = (
+            request.host_url.rstrip('/') + f"/complaints/{complaint.id}/evidence"
+            if stored_filename else None
+        )
         return jsonify({
             "message": "Complaint registered successfully!",
             "complaint_id": complaint.id,
-            "image_url": request.host_url.rstrip('/') + image_url if image_url else None  # Full URL for the image
+            "image_url": image_url,
         }), 201
-    except Exception as e:
-        print(f"Error while creating complaint: {e}")
+    except ValueError as exc:
+        db.session.rollback()
+        if stored_filename:
+            (PRIVATE_EVIDENCE_DIR / stored_filename).unlink(missing_ok=True)
+        return jsonify({"error": str(exc)}), 400
+    except Exception:
+        db.session.rollback()
+        if stored_filename:
+            (PRIVATE_EVIDENCE_DIR / stored_filename).unlink(missing_ok=True)
+        app.logger.exception("Failed to store evidence report")
         return jsonify({"message": "Failed to register complaint."}), 400
     
 
