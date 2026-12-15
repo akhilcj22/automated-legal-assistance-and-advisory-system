@@ -8,7 +8,7 @@ from pathlib import Path
 from sqlite3 import IntegrityError
 import numpy as np
 import pandas as pd
-from flask import Flask, json, render_template, request, jsonify, session, g
+from flask import Flask, json, render_template, request, jsonify, session, g, abort
 from flask_cors import CORS
 from flask_bcrypt import Bcrypt
 from flask_sqlalchemy import SQLAlchemy
@@ -25,10 +25,11 @@ from langchain_core.documents import Document
 from dotenv import load_dotenv
 from datetime import datetime
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, text, inspect
 from flask import send_from_directory
 from werkzeug.security import generate_password_hash, check_password_hash
 from auth import issue_access_token, require_roles
+from resource_access import authority_assignment_filter, citizen_complaint_filter, authority_report_filter
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
 app = Flask(__name__)
@@ -57,7 +58,9 @@ class ProcessedEmail(db.Model):
     summary = db.Column(db.Text, nullable=True)
     matches = db.Column(db.JSON, nullable=True)
     status = db.Column(db.String(20), nullable=False, default="Pending")
-    authority_name = db.Column(db.String(255), nullable=False, default="None")  # New field
+    authority_name = db.Column(db.String(255), nullable=False, default="None")
+    authority_id = db.Column(db.Integer, nullable=True, index=True)
+    user_complaint_id = db.Column(db.Integer, nullable=True, index=True)
 
 class User(db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -112,12 +115,50 @@ class Report(db.Model):
     location = db.Column(db.String(200), nullable=False)
     time = db.Column(db.String(100), nullable=False)
     image_url = db.Column(db.String(255),nullable=True)
+    authority_id = db.Column(db.Integer, nullable=True, index=True)
 
     def __repr__(self):
         return f'<Complaint {self.title}>'
     
 with app.app_context():
     db.create_all()
+    # Additive SQLite migration for existing installations.
+    existing_columns = {
+        table: {column["name"] for column in inspect(db.engine).get_columns(table)}
+        for table in ("processed_email", "report")
+    }
+    migrations = {
+        "processed_email": ("authority_id", "user_complaint_id"),
+        "report": ("authority_id",),
+    }
+    for table, columns in migrations.items():
+        for column in columns:
+            if column not in existing_columns[table]:
+                db.session.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} INTEGER"))
+        db.session.execute(text(
+            f"CREATE INDEX IF NOT EXISTS ix_{table}_authority_id ON {table} (authority_id)"
+        ))
+    db.session.execute(text(
+        "CREATE INDEX IF NOT EXISTS ix_processed_email_user_complaint_id "
+        "ON processed_email (user_complaint_id)"
+    ))
+    db.session.commit()
+
+
+def _current_authority():
+    try:
+        authority_id = int(g.current_principal["sub"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return db.session.get(Authority, authority_id)
+
+
+def _authority_assignment_filter(model, authority):
+    # Legacy name-only assignments are safe to expose only when the name is unique.
+    allow_legacy = Authority.query.filter_by(name=authority.name).count() == 1
+    return authority_assignment_filter(
+        model, authority.id, authority.name, allow_legacy_name=allow_legacy
+    )
 
 gmail = Gmail()
 
@@ -430,7 +471,8 @@ def process_messages_from_db(min_content_length=50):
 
                 # Create and store new entry
                 new_email = ProcessedEmail(
-                    id=email_id,
+                    id=str(email_id),
+                    user_complaint_id=int(email_id),
                     sender=sender,
                     subject=email_subject,
                     date=email_date,
@@ -527,19 +569,25 @@ def update_email_status(email_id):
 
     email.status = new_status
 
-    # If status is "Forwarded", update authority_name
     if new_status == "Forwarded":
         if not authority_name:
             return jsonify({"error": "Authority name is required when forwarding"}), 400
-        email.authority_name = authority_name  # Store the selected authority name
+        authorities = Authority.query.filter_by(name=authority_name).all()
+        if len(authorities) != 1:
+            return jsonify({
+                "error": "Authority name is missing or ambiguous; use a unique authority name."
+            }), (409 if authorities else 404)
+        email.authority_id = authorities[0].id
+        email.authority_name = authorities[0].name
+    else:
+        email.authority_id = None
+        email.authority_name = "None"
 
+    if email.user_complaint_id is not None:
+        complaint = db.session.get(UserComplaint, email.user_complaint_id)
+        if complaint:
+            complaint.status = new_status
     db.session.commit()
-
-    # Update status in UserComplaint table if an entry exists
-    complaint = UserComplaint.query.filter_by(subject=email.subject, from_user=email.sender).first()
-    if complaint:
-        complaint.status = new_status
-        db.session.commit()
 
     return jsonify({"message": f"Email {email_id} status updated to {new_status} with authority {authority_name}"}), 200
 
@@ -717,17 +765,20 @@ def reset_password():
 @app.route('/register_complaint', methods=['POST'])
 @require_roles('citizen')
 def register_complaint():
-    data = request.json
+    data = request.get_json(silent=True) or {}
     subject = data.get("subject")
     description = data.get("description")
     # Citizens cannot choose or escalate complaint workflow status.
     status = "pending"
 
-    # Identity comes only from the verified bearer token.
-    from_user = g.current_principal["username"]
-
-    if not from_user:
-        return jsonify({"message": "User not logged in"}), 401  # Unauthorized
+    try:
+        user_id = int(g.current_principal["sub"])
+    except (KeyError, TypeError, ValueError):
+        return jsonify({"error": "Invalid citizen identity"}), 401
+    user = db.session.get(User, user_id)
+    if user is None:
+        return jsonify({"error": "Citizen account no longer exists"}), 401
+    from_user = user.username
 
     # Get system's current date and time
     current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -754,11 +805,17 @@ def register_complaint():
 @app.route('/view_user_complaints', methods=['GET'])
 @require_roles('citizen')
 def view_user_complaints():
-    # Identity comes only from the verified bearer token.
-    logged_in_user = g.current_principal["username"]
+    try:
+        user_id = int(g.current_principal["sub"])
+    except (KeyError, TypeError, ValueError):
+        return jsonify({"error": "Invalid citizen identity"}), 401
+    user = db.session.get(User, user_id)
+    if user is None:
+        return jsonify({"error": "Citizen account no longer exists"}), 401
 
-    # Filter complaints for the logged-in user
-    complaints = UserComplaint.query.filter_by(from_user=logged_in_user).all()
+    complaints = UserComplaint.query.filter(
+        citizen_complaint_filter(UserComplaint, user.username)
+    ).all()
 
     complaints_data = [
         {
@@ -802,10 +859,12 @@ def login_authority():
 @app.route('/view_authority_complaints', methods=['GET'])
 @require_roles('authority')
 def view_authority_complaints():
-    authority = db.session.get(Authority, int(g.current_principal["sub"]))
+    authority = _current_authority()
     if authority is None:
         return jsonify({"error": "Authority account no longer exists"}), 401
-    complaints = ProcessedEmail.query.filter_by(authority_name=authority.name).all()
+    complaints = ProcessedEmail.query.filter(
+        _authority_assignment_filter(ProcessedEmail, authority)
+    ).all()
 
     if not complaints:
         return jsonify({"message": "No complaints found"}), 200
@@ -865,27 +924,27 @@ def update_authority_complaint_status():
     }
     new_status = status_map.get(requested_status)
     complaint_id = data.get('complaint_id')
-    authority = db.session.get(Authority, int(g.current_principal["sub"]))
+    authority = _current_authority()
     if authority is None:
         return jsonify({"error": "Authority account no longer exists"}), 401
     if new_status is None or not complaint_id:
         return jsonify({'error': 'A valid status and complaint_id are required'}), 400
-    processed_email = ProcessedEmail.query.filter_by(
-        id=str(complaint_id), authority_name=authority.name
+    processed_email = ProcessedEmail.query.filter(
+        ProcessedEmail.id == str(complaint_id),
+        _authority_assignment_filter(ProcessedEmail, authority),
     ).first()
 
     if not processed_email:
         return jsonify({'error': 'Processed email not found'}), 404
 
-    # Update ProcessedEmail status
+    # Migrate a unique legacy name-only assignment to the stable authority ID.
+    processed_email.authority_id = authority.id
     processed_email.status = new_status
 
-    # Fetch the related UserComplaint based on the sender's email
-    user_complaint = UserComplaint.query.filter_by(from_user=processed_email.sender).first()
-
-    if user_complaint:
-        # Update UserComplaint status
-        user_complaint.status = new_status
+    if processed_email.user_complaint_id is not None:
+        user_complaint = db.session.get(UserComplaint, processed_email.user_complaint_id)
+        if user_complaint is not None:
+            user_complaint.status = new_status
 
     # Keep non-terminal status changes in the active queue.
     if new_status not in {"resolved", "rejected"}:
@@ -1100,7 +1159,12 @@ def ask():
 @app.route('/complaints', methods=['GET'])
 @require_roles('authority')
 def get_complaints():
-    complaints = Report.query.all()
+    authority = _current_authority()
+    if authority is None:
+        return jsonify({"error": "Authority account no longer exists"}), 401
+    complaints = Report.query.filter(
+        authority_report_filter(Report, authority.id)
+    ).all()
     return jsonify([{
         "id": c.id,
         "title": c.title,
@@ -1113,7 +1177,10 @@ def get_complaints():
 @app.route('/complaints/<int:id>', methods=['GET'])
 @require_roles('authority')
 def get_complaint(id):
-    complaint = Report.query.get_or_404(id)
+    authority = _current_authority()
+    if authority is None:
+        return jsonify({"error": "Authority account no longer exists"}), 401
+    complaint = Report.query.filter_by(id=id, authority_id=authority.id).first_or_404()
     image_url = request.host_url.rstrip('/') + complaint.image_url if complaint.image_url else None
     return jsonify({
         "id": complaint.id,
@@ -1127,12 +1194,24 @@ def get_complaint(id):
 @app.route('/static/images/<path:filename>')
 @require_roles('authority')
 def serve_image(filename):
+    authority = _current_authority()
+    if authority is None:
+        abort(401)
+    report = Report.query.filter_by(
+        image_url=f"/static/images/{filename}",
+        authority_id=authority.id,
+    ).first()
+    if report is None:
+        abort(404)
     return send_from_directory('static/images', filename)
 
 @app.route('/complaints', methods=['POST'])
 @require_roles('authority')
 def create_complaint():
-    data = request.json
+    authority = _current_authority()
+    if authority is None:
+        return jsonify({"error": "Authority account no longer exists"}), 401
+    data = request.get_json(silent=True) or {}
     try:
         # Decode the base64 encoded image if it exists
         image_data = data.get('image_url')
@@ -1158,7 +1237,8 @@ def create_complaint():
             description=data['description'],
             location=data['location'],
             time=time_obj.isoformat(),  # Store as ISO format string
-            image_url=image_url  # Store the relative image URL
+            image_url=image_url,
+            authority_id=authority.id,
         )
         db.session.add(complaint)
         db.session.commit()
