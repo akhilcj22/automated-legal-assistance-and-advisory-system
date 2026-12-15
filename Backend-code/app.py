@@ -4,6 +4,7 @@ import sqlite3
 import unicodedata
 import os
 import re
+from pathlib import Path
 from sqlite3 import IntegrityError
 import numpy as np
 import pandas as pd
@@ -28,10 +29,18 @@ from sqlalchemy import create_engine, text
 from flask import send_from_directory
 from werkzeug.security import generate_password_hash, check_password_hash
 
-load_dotenv()
+load_dotenv(Path(__file__).resolve().parent / ".env")
 app = Flask(__name__)
-app.secret_key = os.urandom(24)
-CORS(app)
+secret_key = os.getenv("FLASK_SECRET_KEY")
+if not secret_key:
+    raise RuntimeError("FLASK_SECRET_KEY must be configured before starting the backend")
+app.secret_key = secret_key
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SECURE"] = os.getenv("SESSION_COOKIE_SECURE", "true").lower() == "true"
+app.config["SESSION_COOKIE_SAMESITE"] = os.getenv("SESSION_COOKIE_SAMESITE", "Lax")
+app.config["MAX_CONTENT_LENGTH"] = int(os.getenv("MAX_UPLOAD_BYTES", str(5 * 1024 * 1024)))
+allowed_origins = [origin.strip() for origin in os.getenv("CORS_ORIGINS", "").split(",") if origin.strip()]
+CORS(app, origins=allowed_origins, supports_credentials=True)
 bcrypt = Bcrypt(app)
 app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///app.db'
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
@@ -121,8 +130,8 @@ tfidf_vectorizer = TfidfVectorizer(stop_words="english")
 tfidf_matrix = tfidf_vectorizer.fit_transform(df["combined_text"])
 sbert_model = SentenceTransformer("all-MiniLM-L6-v2")
 # ✅ Groq AI for Summarization
-API_KEY = "your_api_key"
-client = Groq(api_key=API_KEY)
+API_KEY = os.getenv("GROQ_API_KEY")
+client = Groq(api_key=API_KEY) if API_KEY else None
 # ✅ Process Emails Storage
 processed_emails = []
 # -----------------------------
@@ -263,7 +272,7 @@ class LegalAssistant:
         return sections[:4]
 
 
-assistant = LegalAssistant("BNS_off.xlsx", api_key=API_KEY)
+assistant = LegalAssistant("BNS_off.xlsx", api_key=API_KEY) if API_KEY else None
 
 # Step 3: Process Emails
 def process_unread_emails(min_content_length=50):
@@ -570,11 +579,15 @@ def login_admin():
     """Handles admin login."""
     data = request.json
 
-    # Hardcoded credentials for testing
-    hardcoded_email = "akhil.com"
-    hardcoded_password = "5223"
+    admin_email = os.getenv("ADMIN_EMAIL")
+    admin_password_hash = os.getenv("ADMIN_PASSWORD_HASH")
+    if not admin_email or not admin_password_hash:
+        return jsonify({"message": "Admin authentication is not configured"}), 503
 
-    if data['email'] == hardcoded_email and data['password'] == hardcoded_password:
+    email = data.get("email", "") if isinstance(data, dict) else ""
+    password = data.get("password", "") if isinstance(data, dict) else ""
+    if email == admin_email and check_password_hash(admin_password_hash, password):
+        session["admin_email"] = admin_email
         return jsonify({"message": "Login successful!"}), 200
 
     return jsonify({"message": "Invalid credentials"}), 401
@@ -891,9 +904,9 @@ class LegalChatbot:
         Initialize the legal chatbot using an Excel knowledge base
         """
         self.excel_file_path = "path_of_dataset file BNS_off.xlsx"
-        self.api_key = "your_api_key"
+        self.api_key = api_key or os.getenv("GROQ_API_KEY")
         if not self.api_key:
-            raise ValueError("Groq API key not found. Please provide an API key.")
+            raise ValueError("GROQ_API_KEY is not configured")
         self.client = Groq(api_key=self.api_key)
         self.embeddings = HuggingFaceEmbeddings(model_name="sentence-transformers/all-MiniLM-L6-v2")
         self.load_data()
@@ -1029,8 +1042,11 @@ excel_file = "path_of_dataset_file BNS_off.xlsx"  # ***DOUBLE CHECK THIS PATH***
 legal_chatbot = None
 
 try:
-    legal_chatbot = LegalChatbot(excel_file)
-    print("Legal chatbot initialized successfully!")
+    if API_KEY and Path(excel_file).is_file():
+        legal_chatbot = LegalChatbot(excel_file, api_key=API_KEY)
+        print("Legal chatbot initialized successfully!")
+    else:
+        print("Legal chatbot disabled: configure GROQ_API_KEY and a valid BNS dataset path.")
 except Exception as e:
     print(f"Error initializing legal chatbot: {e}")
     # Print the exception itself for more details
@@ -1136,4 +1152,4 @@ def create_complaint():
 # Run the Flask app
 if __name__ == '__main__':
     port = int(os.environ.get("PORT", 8080))
-    app.run(host='0.0.0.0', port=port, debug=True)
+    app.run(host='0.0.0.0', port=port, debug=False)
