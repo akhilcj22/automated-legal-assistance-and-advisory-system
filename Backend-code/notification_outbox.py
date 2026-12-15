@@ -9,8 +9,13 @@ NOTIFICATION_SUBJECT = "Status Update Notification - ALAAS"
 def valid_recipient(value):
     if not isinstance(value, str) or len(value) > 254:
         return None
-    _, address = parseaddr(value.strip())
+    raw_value = value.strip()
+    display_name, address = parseaddr(raw_value)
     if not address or address.count("@") != 1 or any(ch.isspace() for ch in address):
+        return None
+    if display_name and f"<{address}>" not in raw_value:
+        return None
+    if not display_name and raw_value != address:
         return None
     local, domain = address.rsplit("@", 1)
     if not local or "." not in domain or domain.startswith(".") or domain.endswith("."):
