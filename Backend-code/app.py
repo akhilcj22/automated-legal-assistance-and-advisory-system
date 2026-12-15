@@ -1403,7 +1403,11 @@ def serve_report_evidence(report_id):
     ).first_or_404()
     if not report.image_url:
         abort(404)
+    if not re.fullmatch(r"[0-9a-f]{32}\.(?:png|jpg|webp)", report.image_url):
+        abort(404)
     image_path = PRIVATE_EVIDENCE_DIR / report.image_url
+    if image_path.is_symlink() or image_path.resolve().parent != PRIVATE_EVIDENCE_DIR:
+        abort(404)
     if not image_path.is_file():
         abort(404)
     try:
