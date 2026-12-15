@@ -432,6 +432,7 @@ def process_messages_from_db(min_content_length=50):
         resolved_ids = {complaint.id for complaint in sqlalchemy_session.query(ResolvedComplaint).all()}
 
         for email_id, sender, subject, body, email_date in messages:
+            email_id = str(email_id)
             # Skip already processed messages
             if email_id in existing_ids or email_id in resolved_ids:
                 continue
