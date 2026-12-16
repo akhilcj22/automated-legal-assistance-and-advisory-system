@@ -14,6 +14,8 @@ from flask import Flask, json, render_template, request, jsonify, session, g, ab
 from flask_cors import CORS
 from flask_bcrypt import Bcrypt
 from flask_sqlalchemy import SQLAlchemy
+from flask_limiter import Limiter
+from flask_limiter.util import get_remote_address
 from dotenv import load_dotenv
 from datetime import datetime, timedelta
 from sqlalchemy.orm import sessionmaker
@@ -27,6 +29,19 @@ from notification_outbox import NOTIFICATION_SUBJECT, resolution_notification_bo
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
 app = Flask(__name__, static_folder=None)
+app.config["RATELIMIT_STORAGE_URI"] = os.getenv("RATELIMIT_STORAGE_URI", "memory://")
+app.config["RATELIMIT_HEADERS_ENABLED"] = True
+limiter = Limiter(
+    key_func=get_remote_address,
+    app=app,
+    default_limits=[],
+    storage_uri=app.config["RATELIMIT_STORAGE_URI"],
+    headers_enabled=True,
+)
+
+@app.errorhandler(429)
+def handle_rate_limit_exceeded(error):
+    return jsonify({"error": "Rate limit exceeded. Please try again later."}), 429
 private_evidence_dir = os.getenv("PRIVATE_EVIDENCE_DIR")
 if not private_evidence_dir:
     private_evidence_dir = str(Path(app.instance_path) / "private_evidence")
@@ -1491,6 +1506,7 @@ def get_legal_chatbot():
 
 
 @app.route('/ask', methods=['POST'])
+@limiter.limit("10 per minute")
 def ask():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
