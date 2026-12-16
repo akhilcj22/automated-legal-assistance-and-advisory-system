@@ -882,7 +882,7 @@ def register_user():
     full_name, username, email = full_name.strip(), username.strip(), email.strip().lower()
     if len(full_name) > 100 or len(username) < 6 or len(username) > 50:
         return jsonify({"error": "Invalid name or username length"}), 400
-    if len(email) > 100 or not re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+", email):
+    if len(email) > 100 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
         return jsonify({"error": "Please provide a valid email address"}), 400
     if not is_valid_new_password(password):
         return jsonify({"error": "Password must be between 10 and 128 characters."}), 400
@@ -994,7 +994,7 @@ def confirm_email_verification():
         data = {}
     username = data.get("username")
     code = data.get("code")
-    if not isinstance(username, str) or not isinstance(code, str) or not re.fullmatch(r"\\d{6}", code.strip()):
+    if not isinstance(username, str) or not isinstance(code, str) or not re.fullmatch(r"\d{6}", code.strip()):
         return jsonify({"error": "Invalid or expired verification code."}), 400
 
     user = User.query.filter_by(username=username.strip()).first()
@@ -1022,30 +1022,6 @@ def confirm_email_verification():
     ).update({"used_at": now}, synchronize_session=False)
     db.session.commit()
     return jsonify({"message": "Email address verified successfully. You can now log in."}), 200
-
-
-
-    data = request.get_json()
-    full_name = data.get('full_name')
-    username = data.get('username')
-    email = data.get('email')
-    password = data.get('password')
-
-    if not full_name or not username or not email or not password:
-        return jsonify({'error': 'Please provide all required fields'}), 400
-
-    user_exists = User.query.filter((User.username == username) | (User.email == email)).first()
-    if user_exists:
-        return jsonify({'error': 'Username or email already exists'}), 400
-
-    # Hash the password before saving
-    new_user = User(full_name=full_name, username=username, email=email,)
-    new_user.set_password(password)  # Hashing password before storing
-
-    db.session.add(new_user)
-    db.session.commit()
-
-    return jsonify({'message': 'User registered successfully'}), 201
 
 
 @app.route('/login_user', methods=['POST'])
