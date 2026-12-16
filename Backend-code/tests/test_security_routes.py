@@ -4,6 +4,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -212,6 +213,20 @@ class SecurityRouteIntegrationTests(unittest.TestCase):
             headers={"Authorization": f"Bearer {token}"},
         )
         self.assertEqual(response.status_code, 401)
+
+    def test_public_ai_endpoint_is_rate_limited(self):
+        with patch("app.get_legal_chatbot") as get_chatbot:
+            get_chatbot.return_value.generate_response.return_value = "Test legal guidance"
+            for _ in range(10):
+                response = self.client.post("/ask", json={"question": "What is a contract?"})
+                self.assertEqual(response.status_code, 200)
+            blocked = self.client.post("/ask", json={"question": "One more question?"})
+
+        self.assertEqual(blocked.status_code, 429)
+        self.assertEqual(
+            blocked.get_json(),
+            {"error": "Rate limit exceeded. Please try again later."},
+        )
 
     def test_resolution_and_notification_are_committed_together(self):
         with app.app_context():
