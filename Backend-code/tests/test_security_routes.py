@@ -503,6 +503,7 @@ class SecurityRouteIntegrationTests(unittest.TestCase):
             )
             db.session.add_all([complaint, processed])
             db.session.commit()
+            owner_id = owner.id
             other_token = bearer_token(other.id, "authority", other.token_version)
 
         headers = {"Authorization": f"Bearer {other_token}"}
@@ -520,7 +521,7 @@ class SecurityRouteIntegrationTests(unittest.TestCase):
         with app.app_context():
             unchanged = db.session.get(ProcessedEmail, "assigned-301")
             self.assertEqual(unchanged.status, "Pending")
-            self.assertEqual(unchanged.authority_id, owner.id)
+            self.assertEqual(unchanged.authority_id, owner_id)
             self.assertEqual(db.session.query(NotificationOutbox).count(), 0)
 
 
