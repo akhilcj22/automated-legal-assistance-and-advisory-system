@@ -25,7 +25,7 @@ The old `/verify_user` and `/reset_password` username-only endpoints remain disa
 
 Set `PASSWORD_RESET_SENDER` in `Backend-code/.env`. The existing Gmail integration is used to deliver codes to the account's registered email address.
 
-**Important account-data caveat:** The current registration flow does not separately verify email ownership at signup. The reset process proves current access to the email inbox registered on the account, but the product should add email verification during registration before production launch.
+**Registration verification:** The citizen registration flow now requires a six-digit email verification code before login is enabled. Existing accounts are migrated as verified to avoid locking out current users. See `docs/REGISTRATION_EMAIL_VERIFICATION.md` for the verification and resend flow. This change is tracked separately from password recovery.
 
 ## Verification
 

@@ -4,7 +4,9 @@ import shutil
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+import re
+from datetime import datetime, timedelta
+from unittest.mock import MagicMock, patch
 from pathlib import Path
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -16,10 +18,13 @@ os.environ["DATABASE_URL"] = "sqlite://"
 os.environ["PRIVATE_EVIDENCE_DIR"] = TEST_PRIVATE_DIR
 os.environ.pop("GROQ_API_KEY", None)
 
+from password_reset import hash_reset_code
+
 from app import (
     app,
     db,
     Authority,
+    EmailVerificationChallenge,
     NotificationOutbox,
     ProcessedEmail,
     Report,
@@ -213,6 +218,84 @@ class SecurityRouteIntegrationTests(unittest.TestCase):
             headers={"Authorization": f"Bearer {token}"},
         )
         self.assertEqual(response.status_code, 401)
+
+    def test_registration_requires_email_verification_before_login(self):
+        fake_gmail = MagicMock()
+        with patch("app.get_gmail", return_value=fake_gmail):
+            registration = self.client.post(
+                "/register_user",
+                json={
+                    "full_name": "Verified Citizen",
+                    "username": "verified_user",
+                    "email": "verified@example.com",
+                    "password": "a-secure-password-123",
+                },
+            )
+        self.assertEqual(registration.status_code, 201)
+        self.assertTrue(registration.get_json()["verification_required"])
+        email_body = fake_gmail.send_message.call_args.kwargs["msg_plain"]
+        code = re.search(r"\b(\d{6})\b", email_body).group(1)
+
+        with app.app_context():
+            user = User.query.filter_by(username="verified_user").one()
+            self.assertFalse(user.email_verified)
+            self.assertEqual(EmailVerificationChallenge.query.filter_by(user_id=user.id).count(), 1)
+
+        blocked_login = self.client.post(
+            "/login_user",
+            json={"username": "verified_user", "password": "a-secure-password-123"},
+        )
+        self.assertEqual(blocked_login.status_code, 403)
+
+        verified = self.client.post(
+            "/email-verification/confirm",
+            json={"username": "verified_user", "code": code},
+        )
+        self.assertEqual(verified.status_code, 200)
+
+        successful_login = self.client.post(
+            "/login_user",
+            json={"username": "verified_user", "password": "a-secure-password-123"},
+        )
+        self.assertEqual(successful_login.status_code, 200)
+        self.assertTrue(successful_login.get_json()["access_token"])
+
+    def test_email_verification_rejects_invalid_codes_and_locks_after_five_attempts(self):
+        with app.app_context():
+            user = User(
+                full_name="Pending Citizen",
+                username="pending_user",
+                email="pending@example.com",
+                password_hash="unused",
+                email_verified=False,
+            )
+            db.session.add(user)
+            db.session.flush()
+            challenge = EmailVerificationChallenge(
+                user_id=user.id,
+                token_hash=hash_reset_code("123456", app.secret_key),
+                request_ip_hash="test-ip-hash",
+                expires_at=datetime.utcnow() + timedelta(minutes=10),
+            )
+            db.session.add(challenge)
+            db.session.commit()
+
+        for _ in range(5):
+            response = self.client.post(
+                "/email-verification/confirm",
+                json={"username": "pending_user", "code": "000000"},
+            )
+            self.assertEqual(response.status_code, 400)
+
+        with app.app_context():
+            challenge = EmailVerificationChallenge.query.one()
+            self.assertEqual(challenge.attempts, 5)
+
+        correct_after_lockout = self.client.post(
+            "/email-verification/confirm",
+            json={"username": "pending_user", "code": "123456"},
+        )
+        self.assertEqual(correct_after_lockout.status_code, 400)
 
     def test_public_ai_endpoint_is_rate_limited(self):
         with patch("app.get_legal_chatbot") as get_chatbot:
