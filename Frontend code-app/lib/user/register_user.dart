@@ -71,7 +71,7 @@ class _SimpleRegisterScreenState extends State<SimpleRegisterScreen> {
       _showMessage('Username must be at least 6 characters long');
       return;
     }
-    final emailRegex = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+);
+    final emailRegex = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
     if (!emailRegex.hasMatch(email)) {
       _showMessage('Enter a valid email address');
       return;
@@ -125,7 +125,7 @@ class _SimpleRegisterScreenState extends State<SimpleRegisterScreen> {
   Future<void> verifyEmail() async {
     final username = _pendingUsername;
     final code = _verificationCodeController.text.trim();
-    if (username == null || !RegExp(r'^\d{6}).hasMatch(code)) {
+    if (username == null || !RegExp(r'^\d{6}$').hasMatch(code)) {
       _showMessage('Enter the six-digit verification code');
       return;
     }
@@ -372,7 +372,7 @@ class _SimpleRegisterScreenState extends State<SimpleRegisterScreen> {
   Future<void> verifyEmail() async {
     final username = _pendingUsername;
     final code = _verificationCodeController.text.trim();
-    if (username == null || !RegExp(r'^\\d{6}$').hasMatch(code)) {
+    if (username == null || !RegExp(r'^\d{6}$').hasMatch(code)) {
       _showMessage('Enter the six-digit verification code');
       return;
     }
@@ -812,7 +812,7 @@ class _SimpleRegisterScreenState extends State<SimpleRegisterScreen> {
   Future<void> verifyEmail() async {
     final username = _pendingUsername;
     final code = _verificationCodeController.text.trim();
-    if (username == null || !RegExp(r'^\\d{6}$').hasMatch(code)) {
+    if (username == null || !RegExp(r'^\d{6}$').hasMatch(code)) {
       _showMessage('Enter the six-digit verification code');
       return;
     }
