@@ -57,6 +57,14 @@ class BearerAuthenticationTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 403)
 
+    def test_expired_token_is_rejected(self):
+        token = self.token()
+        self.app.config["ACCESS_TOKEN_TTL_SECONDS"] = -1
+        response = self.client.get(
+            "/citizen", headers={"Authorization": f"Bearer {token}"}
+        )
+        self.assertEqual(response.status_code, 401)
+
     def test_admin_role_can_access_admin_route(self):
         response = self.client.get(
             "/admin", headers={"Authorization": f"Bearer {self.token('admin')}"}
