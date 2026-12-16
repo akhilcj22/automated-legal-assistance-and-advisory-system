@@ -6,7 +6,7 @@ import tempfile
 import unittest
 import re
 from datetime import datetime, timedelta
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from pathlib import Path
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -220,7 +220,7 @@ class SecurityRouteIntegrationTests(unittest.TestCase):
         self.assertEqual(response.status_code, 401)
 
     def test_registration_requires_email_verification_before_login(self):
-        fake_gmail = unittest.mock.MagicMock()
+        fake_gmail = MagicMock()
         with patch("app.get_gmail", return_value=fake_gmail):
             registration = self.client.post(
                 "/register_user",
@@ -234,7 +234,7 @@ class SecurityRouteIntegrationTests(unittest.TestCase):
         self.assertEqual(registration.status_code, 201)
         self.assertTrue(registration.get_json()["verification_required"])
         email_body = fake_gmail.send_message.call_args.kwargs["msg_plain"]
-        code = re.search(r"\\b(\\d{6})\\b", email_body).group(1)
+        code = re.search(r"\b(\d{6})\b", email_body).group(1)
 
         with app.app_context():
             user = User.query.filter_by(username="verified_user").one()
