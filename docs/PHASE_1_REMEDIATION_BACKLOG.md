@@ -71,13 +71,11 @@ No product enhancements should be started until the release gate is complete.
 
 ## Implementation progress (December 2026)
 
-- Phase 1.2 resource ownership: implemented in the merged backend and documented in `docs/PHASE_1_2_RESOURCE_OWNERSHIP.md`.
-- Phase 1.3 password recovery: implemented in the merged backend and citizen app; email ownership at registration remains a release requirement. See `docs/PHASE_1_3_PASSWORD_RECOVERY.md`.
-- Phase 1.4 private evidence storage: implemented in the merged backend and authority app. See `docs/PHASE_1_4_PRIVATE_EVIDENCE.md`.
 - Phase 1.1 authentication foundation: implemented in the merged backend; see `docs/PHASE_1_1_AUTHENTICATION.md`.
 - Phase 1.2 resource ownership: implemented in the merged backend; see `docs/PHASE_1_2_RESOURCE_OWNERSHIP.md`.
 - Phase 1.3 password recovery: implemented in the merged backend and citizen app. Registration email ownership verification remains outstanding; see `docs/PHASE_1_3_PASSWORD_RECOVERY.md`.
 - Phase 1.4 private evidence storage: implemented in the merged backend and authority app; see `docs/PHASE_1_4_PRIVATE_EVIDENCE.md`.
 - Phase 1.5 notification outbox: merged into `main` in PR #25. The worker still needs to be deployed, scheduled, and monitored; see `docs/PHASE_1_5_NOTIFICATION_OUTBOX.md`.
-- Phase 1.6: PR #27 adds isolated route tests and lazy external-service initialization. Its CI run completed successfully with 32 tests. The tests are targeted samples, not exhaustive coverage of every protected route or negative role/ownership case. PR #27 remains under review; see `docs/PHASE_1_6_RELEASE_VERIFICATION.md`.
-- Remaining release gates include route coverage expansion, rate limiting for sensitive/public endpoints (including `/ask`), registration email verification, worker scheduling, and infrastructure checks for HTTPS, secrets, CORS, durable evidence storage, backups, audit controls, and deployment smoke tests.
+- Phase 1.6 release verification: merged in PR #27. Backend CI ran 32 tests successfully. The tests are targeted samples, not exhaustive coverage of every protected route or negative role/ownership case; see `docs/PHASE_1_6_RELEASE_VERIFICATION.md`.
+- Phase 1.7 public AI rate limiting: proposed in PR for review. The `/ask` endpoint is limited to 10 requests per minute per client IP. Production must configure shared Redis storage; the in-memory fallback is for local development and single-process tests only.
+- Remaining release gates include expanded route coverage, registration email verification, notification-worker scheduling, and infrastructure checks for HTTPS, secrets, CORS, durable evidence storage, backups, audit controls, and deployment smoke tests.
