@@ -363,6 +363,168 @@ class SecurityRouteIntegrationTests(unittest.TestCase):
             self.assertEqual(events[0].status, "pending")
 
 
+    def test_citizen_routes_reject_missing_wrong_role_and_stale_tokens(self):
+        self.assertEqual(
+            self.client.post("/register_complaint", json={"subject": "x", "description": "y"}).status_code,
+            401,
+        )
+        self.assertEqual(self.client.get("/view_user_complaints").status_code, 401)
+
+        with app.app_context():
+            authority = create_authority("Citizen Route Authority", "citizen-route@example.com")
+            authority_token = bearer_token(authority.id, "authority", authority.token_version)
+            citizen = User(
+                full_name="Route Citizen",
+                username="route_citizen",
+                email="route-citizen@example.com",
+                password_hash="unused",
+                email_verified=True,
+            )
+            db.session.add(citizen)
+            db.session.commit()
+            citizen_token = bearer_token(citizen.id, "citizen", citizen.token_version)
+            citizen.token_version += 1
+            db.session.commit()
+
+        authority_headers = {"Authorization": f"Bearer {authority_token}"}
+        self.assertEqual(
+            self.client.post(
+                "/register_complaint",
+                headers=authority_headers,
+                json={"subject": "x", "description": "y"},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.get(
+                "/view_user_complaints",
+                headers=authority_headers,
+            ).status_code,
+            403,
+        )
+
+        stale_headers = {"Authorization": f"Bearer {citizen_token}"}
+        self.assertEqual(
+            self.client.post(
+                "/register_complaint",
+                headers=stale_headers,
+                json={"subject": "x", "description": "y"},
+            ).status_code,
+            401,
+        )
+        self.assertEqual(
+            self.client.get("/view_user_complaints", headers=stale_headers).status_code,
+            401,
+        )
+
+    def test_authority_routes_reject_missing_and_wrong_role_tokens(self):
+        self.assertEqual(self.client.get("/view_authority_complaints").status_code, 401)
+        self.assertEqual(
+            self.client.put(
+                "/update_authority_complaint_status",
+                json={"complaint_id": "unknown", "status": "resolved"},
+            ).status_code,
+            401,
+        )
+        with app.app_context():
+            citizen = User(
+                full_name="Wrong Role",
+                username="wrong_role_citizen",
+                email="wrong-role@example.com",
+                password_hash="unused",
+                email_verified=True,
+            )
+            db.session.add(citizen)
+            db.session.commit()
+            token = bearer_token(citizen.id, "citizen", citizen.token_version)
+        headers = {"Authorization": f"Bearer {token}"}
+        self.assertEqual(self.client.get("/view_authority_complaints", headers=headers).status_code, 403)
+        self.assertEqual(
+            self.client.put(
+                "/update_authority_complaint_status",
+                headers=headers,
+                json={"complaint_id": "unknown", "status": "resolved"},
+            ).status_code,
+            403,
+        )
+
+    def test_admin_routes_reject_missing_and_wrong_role_tokens(self):
+        protected_routes = [
+            ("GET", "/emails"),
+            ("POST", "/update_status/nonexistent"),
+            ("GET", "/reload"),
+            ("GET", "/debug"),
+            ("POST", "/add_authority"),
+            ("GET", "/get_authorities"),
+        ]
+        with app.app_context():
+            citizen = User(
+                full_name="Non Admin",
+                username="not_admin",
+                email="not-admin@example.com",
+                password_hash="unused",
+                email_verified=True,
+            )
+            db.session.add(citizen)
+            db.session.commit()
+            token = bearer_token(citizen.id, "citizen", citizen.token_version)
+        headers = {"Authorization": f"Bearer {token}"}
+
+        for method, path in protected_routes:
+            with self.subTest(method=method, path=path):
+                unauthenticated = self.client.open(path, method=method, json={})
+                self.assertEqual(unauthenticated.status_code, 401)
+                wrong_role = self.client.open(path, method=method, headers=headers, json={})
+                self.assertEqual(wrong_role.status_code, 403)
+
+    def test_authority_cannot_view_or_update_another_authoritys_assigned_complaint(self):
+        with app.app_context():
+            owner = create_authority("Assigned Owner", "assigned-owner@example.com")
+            other = create_authority("Unassigned Authority", "unassigned@example.com")
+            complaint = UserComplaint(
+                id=301,
+                from_user="citizen",
+                subject="Assignment isolation",
+                date="2026-12-16",
+                description="Private assignment",
+                status="pending",
+            )
+            processed = ProcessedEmail(
+                id="assigned-301",
+                sender="citizen",
+                subject="Assignment isolation",
+                date="2026-12-16",
+                summary="Private summary",
+                matches=[],
+                status="Pending",
+                authority_name=owner.name,
+                authority_id=owner.id,
+                user_complaint_id=complaint.id,
+            )
+            db.session.add_all([complaint, processed])
+            db.session.commit()
+            owner_id = owner.id
+            other_token = bearer_token(other.id, "authority", other.token_version)
+
+        headers = {"Authorization": f"Bearer {other_token}"}
+        listing = self.client.get("/view_authority_complaints", headers=headers)
+        self.assertEqual(listing.status_code, 200)
+        self.assertEqual(listing.get_json(), {"message": "No complaints found"})
+
+        update = self.client.put(
+            "/update_authority_complaint_status",
+            headers=headers,
+            json={"complaint_id": "assigned-301", "status": "resolved"},
+        )
+        self.assertEqual(update.status_code, 404)
+
+        with app.app_context():
+            unchanged = db.session.get(ProcessedEmail, "assigned-301")
+            self.assertEqual(unchanged.status, "Pending")
+            self.assertEqual(unchanged.authority_id, owner_id)
+            self.assertEqual(db.session.query(NotificationOutbox).count(), 0)
+
+
 def tearDownModule():
     shutil.rmtree(TEST_PRIVATE_DIR, ignore_errors=True)
 
