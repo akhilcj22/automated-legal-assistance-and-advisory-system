@@ -90,6 +90,7 @@ class User(db.Model):
     email = db.Column(db.String(100), unique=True, nullable=False)
     password_hash = db.Column(db.String(256), nullable=False)  # Store hashed password
     token_version = db.Column(db.Integer, nullable=False, default=0)
+    email_verified = db.Column(db.Boolean, nullable=False, default=True)
 
     def set_password(self, password):
         """Hash password before storing it"""
@@ -106,6 +107,17 @@ class PasswordResetChallenge(db.Model):
     request_ip_hash = db.Column(db.String(64), nullable=False, index=True)
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, index=True)
     expires_at = db.Column(db.DateTime, nullable=True)
+    used_at = db.Column(db.DateTime, nullable=True)
+    attempts = db.Column(db.Integer, nullable=False, default=0)
+
+
+class EmailVerificationChallenge(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, nullable=False, index=True)
+    token_hash = db.Column(db.String(64), nullable=False)
+    request_ip_hash = db.Column(db.String(64), nullable=False, index=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, index=True)
+    expires_at = db.Column(db.DateTime, nullable=False)
     used_at = db.Column(db.DateTime, nullable=True)
     attempts = db.Column(db.Integer, nullable=False, default=0)
 
@@ -181,7 +193,7 @@ with app.app_context():
             "user_complaint_id": "INTEGER",
         },
         "report": {"authority_id": "INTEGER"},
-        "user": {"token_version": "INTEGER NOT NULL DEFAULT 0"},
+        "user": {"token_version": "INTEGER NOT NULL DEFAULT 0", "email_verified": "BOOLEAN NOT NULL DEFAULT 1"},
         "authority": {"token_version": "INTEGER NOT NULL DEFAULT 0"},
     }
     for table, columns in migrations.items():
@@ -854,7 +866,165 @@ def get_authorities():
 # ✅ USER SIDE ROUTES
 # ------------------
 @app.route('/register_user', methods=['POST'])
+@limiter.limit("5 per hour")
 def register_user():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "Invalid registration payload"}), 400
+
+    full_name = data.get('full_name')
+    username = data.get('username')
+    email = data.get('email')
+    password = data.get('password')
+
+    if not all(isinstance(value, str) and value.strip() for value in (full_name, username, email, password)):
+        return jsonify({'error': 'Please provide all required fields'}), 400
+    full_name, username, email = full_name.strip(), username.strip(), email.strip().lower()
+    if len(full_name) > 100 or len(username) < 6 or len(username) > 50:
+        return jsonify({"error": "Invalid name or username length"}), 400
+    if len(email) > 100 or not re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+", email):
+        return jsonify({"error": "Please provide a valid email address"}), 400
+    if not is_valid_new_password(password):
+        return jsonify({"error": "Password must be between 10 and 128 characters."}), 400
+
+    user_exists = User.query.filter((User.username == username) | (User.email == email)).first()
+    if user_exists:
+        return jsonify({'error': 'Username or email already exists'}), 400
+
+    new_user = User(
+        full_name=full_name,
+        username=username,
+        email=email,
+        email_verified=False,
+    )
+    new_user.set_password(password)
+    db.session.add(new_user)
+    db.session.flush()
+
+    now = datetime.utcnow()
+    ip_hash = hashlib.sha256((request.remote_addr or "unknown").encode("utf-8")).hexdigest()
+    code = generate_reset_code()
+    challenge = EmailVerificationChallenge(
+        user_id=new_user.id,
+        token_hash=hash_reset_code(code, app.secret_key),
+        request_ip_hash=ip_hash,
+        created_at=now,
+        expires_at=now + timedelta(minutes=10),
+    )
+    db.session.add(challenge)
+    db.session.commit()
+
+    try:
+        get_gmail().send_message(
+            to=new_user.email,
+            sender=os.getenv("PASSWORD_RESET_SENDER", "alaas072424@gmail.com"),
+            subject="Verify your ALAAS email address",
+            msg_plain=(
+                f"Your ALAAS email verification code is {code}. "
+                "It expires in 10 minutes and can be used only once. "
+                "If you did not create this account, you can ignore this email."
+            ),
+        )
+    except Exception:
+        app.logger.exception("Registration verification email delivery failed")
+        return jsonify({
+            "message": "Account created but verification email could not be sent. Request a new code.",
+            "verification_required": True,
+        }), 503
+
+    return jsonify({
+        "message": "Registration successful. Verify your email address to activate your account.",
+        "verification_required": True,
+    }), 201
+
+
+@app.route('/email-verification/request', methods=['POST'])
+@limiter.limit("5 per hour")
+def request_email_verification():
+    data = request.get_json(silent=True)
+    username = data.get("username") if isinstance(data, dict) else None
+    generic_response = {
+        "message": "If the account needs verification, a code has been sent to its registered email."
+    }
+    if not isinstance(username, str) or len(username) > 50:
+        return jsonify(generic_response), 200
+
+    user = User.query.filter_by(username=username.strip()).first()
+    if user is None or user.email_verified:
+        return jsonify(generic_response), 200
+
+    now = datetime.utcnow()
+    recent = EmailVerificationChallenge.query.filter_by(user_id=user.id).filter(
+        EmailVerificationChallenge.created_at >= now - timedelta(hours=1)
+    ).count()
+    if recent >= 3:
+        return jsonify(generic_response), 200
+
+    EmailVerificationChallenge.query.filter_by(
+        user_id=user.id, used_at=None
+    ).update({"used_at": now}, synchronize_session=False)
+    code = generate_reset_code()
+    ip_hash = hashlib.sha256((request.remote_addr or "unknown").encode("utf-8")).hexdigest()
+    challenge = EmailVerificationChallenge(
+        user_id=user.id,
+        token_hash=hash_reset_code(code, app.secret_key),
+        request_ip_hash=ip_hash,
+        created_at=now,
+        expires_at=now + timedelta(minutes=10),
+    )
+    db.session.add(challenge)
+    db.session.commit()
+    try:
+        get_gmail().send_message(
+            to=user.email,
+            sender=os.getenv("PASSWORD_RESET_SENDER", "alaas072424@gmail.com"),
+            subject="Verify your ALAAS email address",
+            msg_plain=f"Your ALAAS email verification code is {code}. It expires in 10 minutes and can be used only once.",
+        )
+    except Exception:
+        app.logger.exception("Email verification resend failed")
+    return jsonify(generic_response), 200
+
+
+@app.route('/email-verification/confirm', methods=['POST'])
+@limiter.limit("10 per hour")
+def confirm_email_verification():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        data = {}
+    username = data.get("username")
+    code = data.get("code")
+    if not isinstance(username, str) or not isinstance(code, str) or not re.fullmatch(r"\\d{6}", code.strip()):
+        return jsonify({"error": "Invalid or expired verification code."}), 400
+
+    user = User.query.filter_by(username=username.strip()).first()
+    if user is None:
+        return jsonify({"error": "Invalid or expired verification code."}), 400
+    if user.email_verified:
+        return jsonify({"message": "Email address is already verified."}), 200
+
+    now = datetime.utcnow()
+    challenge = EmailVerificationChallenge.query.filter_by(
+        user_id=user.id, used_at=None
+    ).filter(
+        EmailVerificationChallenge.expires_at > now
+    ).order_by(EmailVerificationChallenge.created_at.desc()).first()
+    if challenge is None or challenge.attempts >= 5:
+        return jsonify({"error": "Invalid or expired verification code."}), 400
+    if not verify_reset_code(code.strip(), challenge.token_hash, app.secret_key):
+        challenge.attempts += 1
+        db.session.commit()
+        return jsonify({"error": "Invalid or expired verification code."}), 400
+
+    user.email_verified = True
+    EmailVerificationChallenge.query.filter_by(
+        user_id=user.id, used_at=None
+    ).update({"used_at": now}, synchronize_session=False)
+    db.session.commit()
+    return jsonify({"message": "Email address verified successfully. You can now log in."}), 200
+
+
+
     data = request.get_json()
     full_name = data.get('full_name')
     username = data.get('username')
@@ -893,6 +1063,8 @@ def login_user():
     # Check if user exists and password matches
     if not user or not user.check_password(password):
         return jsonify({'error': 'Invalid username or password'}), 401
+    if not user.email_verified:
+        return jsonify({'error': 'Please verify your registered email address before logging in.'}), 403
 
     token = issue_access_token(
         subject=user.id,
