@@ -1,8 +1,8 @@
 # Phase 1 security remediation backlog
 
-This checklist is a release blocker. Do not start product or UI enhancements until every item below is implemented, reviewed, and tested. The existing Phase 1 configuration change is not a complete authorization system.
+This is the Phase 1 security release backlog. Do not start product or UI enhancements until the remaining release gates are implemented, reviewed, and tested. The table below records the original baseline findings; it is historical context, not a statement that every listed vulnerability still exists on current main.
 
-## Confirmed findings on current main
+## Original findings (baseline before Phase 1 remediation)
 
 | Area | Current behavior | Required outcome |
 |---|---|---|
@@ -74,7 +74,10 @@ No product enhancements should be started until the release gate is complete.
 - Phase 1.2 resource ownership: implemented in the merged backend and documented in `docs/PHASE_1_2_RESOURCE_OWNERSHIP.md`.
 - Phase 1.3 password recovery: implemented in the merged backend and citizen app; email ownership at registration remains a release requirement. See `docs/PHASE_1_3_PASSWORD_RECOVERY.md`.
 - Phase 1.4 private evidence storage: implemented in the merged backend and authority app. See `docs/PHASE_1_4_PRIVATE_EVIDENCE.md`.
-- Phase 1.5 notification outbox: implementation is under review in the current security PR. See `docs/PHASE_1_5_NOTIFICATION_OUTBOX.md`.
-- Phase 1.6 full release verification, route-level integration tests, email verification at registration, deployment secrets/HTTPS, backups and audit controls remain outstanding.
-
-- Phase 1.6 release verification: automated route-level security tests and lazy external-service initialization are under review. Infrastructure-dependent production checks remain open. See `docs/PHASE_1_6_RELEASE_VERIFICATION.md`.
+- Phase 1.1 authentication foundation: implemented in the merged backend; see `docs/PHASE_1_1_AUTHENTICATION.md`.
+- Phase 1.2 resource ownership: implemented in the merged backend; see `docs/PHASE_1_2_RESOURCE_OWNERSHIP.md`.
+- Phase 1.3 password recovery: implemented in the merged backend and citizen app. Registration email ownership verification remains outstanding; see `docs/PHASE_1_3_PASSWORD_RECOVERY.md`.
+- Phase 1.4 private evidence storage: implemented in the merged backend and authority app; see `docs/PHASE_1_4_PRIVATE_EVIDENCE.md`.
+- Phase 1.5 notification outbox: merged into `main` in PR #25. The worker still needs to be deployed, scheduled, and monitored; see `docs/PHASE_1_5_NOTIFICATION_OUTBOX.md`.
+- Phase 1.6: PR #27 adds isolated route tests and lazy external-service initialization. Its CI run completed successfully with 32 tests. The tests are targeted samples, not exhaustive coverage of every protected route or negative role/ownership case. PR #27 remains under review; see `docs/PHASE_1_6_RELEASE_VERIFICATION.md`.
+- Remaining release gates include route coverage expansion, rate limiting for sensitive/public endpoints (including `/ask`), registration email verification, worker scheduling, and infrastructure checks for HTTPS, secrets, CORS, durable evidence storage, backups, audit controls, and deployment smoke tests.
