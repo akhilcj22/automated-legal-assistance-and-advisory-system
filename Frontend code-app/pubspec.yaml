@@ -16,7 +16,7 @@ dependencies:
   intl: ^0.20.3
   image_picker: ^1.2.4
   geolocator: ^14.0.2
-  file_picker: ^9.0.2
+  file_picker: ^13.6.3
   shared_preferences: ^2.5.6
   cupertino_icons: ^2.0.0
 
